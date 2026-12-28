@@ -1,0 +1,82 @@
+<page-shell title="{{navTitle}}">
+  <view class="today">
+    <view wx:if="{{view.phase === 'loading'}}" class="state">
+      <view class="skeleton skeleton-title"></view>
+      <view class="skeleton skeleton-line"></view>
+      <view class="skeleton skeleton-line skeleton-short"></view>
+      <text class="state-message">正在翻开今天…</text>
+    </view>
+
+    <view wx:elif="{{view.phase === 'blocked'}}" class="state">
+      <text class="state-title">暂时无法阅读</text>
+      <text class="state-message">{{view.message}}</text>
+      <button class="action" bindtap="onRetry">重试</button>
+    </view>
+
+    <view wx:elif="{{view.phase === 'error'}}" class="state">
+      <text class="state-title">今天没有加载成功</text>
+      <text class="state-message">{{view.message}}</text>
+      <button class="action" bindtap="onRetry">重试</button>
+    </view>
+
+    <view wx:elif="{{view.phase === 'empty'}}" class="state">
+      <text class="state-title">今天还没有记录</text>
+      <text class="state-message">{{view.writeEnabled ? '试着对小微说「帮我记一下，今天……」。' : '开启下方的「小微代记」，就能在微信里说话记日记。'}}</text>
+      <button class="action" bindtap="onRetry">刷新</button>
+    </view>
+
+    <scroll-view
+      wx:else
+      class="reader"
+      scroll-y
+      type="list"
+      enhanced
+      show-scrollbar="{{false}}"
+      style="height: {{scrollHeight}}px;"
+      scroll-top="{{scrollTop}}"
+      scroll-into-view="{{scrollIntoView}}"
+      lower-threshold="200"
+      upper-threshold="120"
+      bindscroll="onReaderScroll"
+      bindscrolltolower="onScrollToLower"
+      bindscrolltoupper="onScrollToUpper"
+    >
+      <view id="day-head" class="day-head">
+        <text class="day-kicker">今天</text>
+        <text class="day-date">{{dayHeading}}</text>
+      </view>
+      <view wx:if="{{view.pageError}}" class="page-error">
+        <text class="page-error-text">{{view.pageError}}</text>
+        <text class="page-error-action" bindtap="onRetry">重试</text>
+      </view>
+      <view wx:for="{{view.entries}}" wx:key="entryId" id="{{item.entryId}}" class="entry">
+        <view class="entry-head">
+          <text class="entry-time">{{item.time === null ? '时间未记' : item.time}}</text>
+        </view>
+        <view class="entry-text" style="{{textStyle}}">
+          <text>{{item.text}}</text>
+        </view>
+      </view>
+      <view wx:if="{{view.loadingOlder}}" class="load-note">正在加载更早的记录…</view>
+      <view wx:if="{{view.loadingNewer}}" class="load-note">正在加载后面的记录…</view>
+    </scroll-view>
+
+    <view wx:if="{{view.pendingCount > 0}}" class="new-records" bindtap="onRefreshNew">
+      <text>{{view.pendingCount}} 条新记录</text>
+    </view>
+
+    <view wx:if="{{view.phase === 'ready' || view.phase === 'empty'}}" class="permission-bar">
+      <view class="permission-copy">
+        <text class="permission-label">小微代记</text>
+        <text wx:if="{{view.permissionMessage}}" class="permission-message">{{view.permissionMessage}}</text>
+        <text wx:elif="{{!view.writeEnabled}}" class="permission-message">允许小微按你的要求追加文字日记</text>
+      </view>
+      <switch
+        checked="{{view.writeEnabled}}"
+        disabled="{{view.switching}}"
+        color="#446f59"
+        bindchange="onPermissionChange"
+      />
+    </view>
+  </view>
+</page-shell>

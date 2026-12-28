@@ -1,17 +1,9 @@
 import type { ErrorCode } from '../../../shared/errors.js';
 import type { Result } from '../../../shared/result.js';
-import type { Clock, SessionScope } from '../../ports.js';
+import type { Clock } from '../../ports.js';
 
 export interface WeChatIdentity {
   exchangeCode(code: string): Promise<Result<string, ErrorCode>>;
-}
-
-export interface CallProofVerifier {
-  verify(input: {
-    readonly purpose: SessionScope;
-    readonly proof: string;
-    readonly code: string;
-  }): Promise<Result<boolean, ErrorCode>>;
 }
 
 export interface TokenCodec {
@@ -25,7 +17,6 @@ export interface CreateSessionRecord {
   readonly openid: string;
   readonly codeHash: string;
   readonly tokenHash: string;
-  readonly scope: SessionScope;
   readonly expiresAtIso: string;
 }
 
@@ -36,22 +27,12 @@ export interface AccountSession {
   readonly revision: number;
 }
 
-export interface StoredSession {
-  readonly accountKey: string;
-  readonly zone: string;
-  readonly writeEnabled: boolean;
-  readonly revision: number;
-  readonly scope: SessionScope;
-  readonly issuedRevision: number;
+export interface StoredSession extends Principal {
   readonly expiresAtMs: number;
 }
 
-export interface AccountSummary {
-  readonly accountKey: string;
-  readonly zone: string;
+export interface AccountSummary extends AccountSession {
   readonly displayName: string | null;
-  readonly writeEnabled: boolean;
-  readonly revision: number;
   readonly dayCount: number;
   readonly latestDay: string | null;
 }
@@ -62,19 +43,13 @@ export interface IdentityStore {
   summary(accountKey: string): Promise<Result<AccountSummary, ErrorCode>>;
 }
 
-export interface Principal {
-  readonly accountKey: string;
-  readonly zone: string;
-  readonly writeEnabled: boolean;
-  readonly revision: number;
-  readonly scope: SessionScope;
+export interface Principal extends AccountSession {
   readonly issuedRevision: number;
 }
 
 export interface IdentityDeps {
   readonly appId: string;
   readonly wechat: WeChatIdentity;
-  readonly proofs: CallProofVerifier;
   readonly tokens: TokenCodec;
   readonly sessions: IdentityStore;
   readonly clock: Clock;

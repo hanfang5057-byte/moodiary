@@ -55,8 +55,8 @@ it('validates every shared contract sample with its public schema', () => {
     searchResponse: searchResponseSchema.parse(fixtures.searchResponse),
     errors: Object.values(fixtures.errors).map((sample) => errorResponseSchema.parse(sample)),
   };
-  expect(parsed.sessionReaderRequest.mode).toBe('reader');
-  expect(parsed.sessionWriterRequest.mode).toBe('writer');
+  expect(parsed.sessionReaderRequest.code).toBe('reader-login-code');
+  expect(parsed.sessionWriterRequest.code).toBe('writer-login-code');
   expect(parsed.accountResponse.latestDay).toBe('2026-12-27');
   expect(parsed.permissionRequest).toStrictEqual(fixtures.permissionRequest);
   expect(parsed.permissionResponse).toStrictEqual(fixtures.permissionResponse);
@@ -80,9 +80,7 @@ it('rejects unknown fields and malformed session, account and permission payload
   expect(sessionRequestSchema.safeParse({ code: 'x', mode: 'admin', proof: 'p' }).success).toBe(
     false,
   );
-  expect(sessionRequestSchema.safeParse({ code: '', mode: 'reader', proof: 'p' }).success).toBe(
-    false,
-  );
+  expect(sessionRequestSchema.safeParse({ code: '' }).success).toBe(false);
   expect(sessionRequestSchema.safeParse({ code: 'x', mode: 'reader', proof: '' }).success).toBe(
     false,
   );

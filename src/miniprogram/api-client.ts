@@ -1,3 +1,4 @@
+import './zod-config.js';
 import type { z } from 'zod';
 import type { AppendEntryRequest, AppendEntryResponse } from '../shared/contracts/journal.js';
 import { appendEntryResponseSchema } from '../shared/contracts/journal.js';
@@ -62,7 +63,9 @@ function buildHeaders(
   token: string | null,
   idempotencyKey: string | undefined,
 ): Record<string, string> {
-  const header: Record<string, string> = { 'content-type': 'application/json' };
+  const header: Record<string, string> = {
+    'content-type': 'application/json',
+  };
   if (token !== null) {
     header.Authorization = `Bearer ${token}`;
   }

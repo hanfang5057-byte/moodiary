@@ -22,7 +22,6 @@ it('maps every error code to its documented status and retry policy', () => {
     SESSION_EXPIRED: [401, false],
     FORBIDDEN: [403, false],
     WRITE_DISABLED: [403, false],
-    SOURCE_UNVERIFIED: [403, false],
     NOT_FOUND: [404, false],
     REVISION_CONFLICT: [409, false],
     KEY_CONFLICT: [409, false],

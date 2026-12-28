@@ -1,4 +1,4 @@
-import { textContent, type ToolResult } from './result.js';
+import { textContent, type ToolResult } from '../../_shared/tool-result.js';
 
 export function probeRuntime(): ToolResult {
   const app = wx.getAppBaseInfo();

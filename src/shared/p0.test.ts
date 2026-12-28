@@ -15,7 +15,6 @@ it('accepts only the diagnostic identity response shape', () => {
   const valid = {
     accountKey,
     observedHeaderNames: ['content-type', 'referer'],
-    sourceProof: 'unverified',
   };
   expect(p0IdentityResponseSchema.parse(valid)).toStrictEqual(valid);
   expect(p0IdentityResponseSchema.safeParse({ ...valid, accountKey: 'short' }).success).toBe(false);

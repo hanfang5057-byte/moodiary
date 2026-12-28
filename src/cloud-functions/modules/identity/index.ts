@@ -4,14 +4,11 @@ export {
   createSession,
   readAccountSummary,
   readBearerToken,
-  withReader,
-  withScope,
-  withWriter,
+  withSession,
 } from './service.js';
 export type {
   AccountSession,
   AccountSummary,
-  CallProofVerifier,
   CreateSessionRecord,
   IdentityDeps,
   IdentityStore,

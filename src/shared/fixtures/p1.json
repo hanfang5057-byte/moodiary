@@ -1,8 +1,6 @@
 {
   "sessionReaderRequest": {
-    "code": "reader-login-code",
-    "mode": "reader",
-    "proof": "reader-proof"
+    "code": "reader-login-code"
   },
   "sessionReaderResponse": {
     "token": "reader-token",
@@ -14,9 +12,7 @@
     "revision": 0
   },
   "sessionWriterRequest": {
-    "code": "writer-login-code",
-    "mode": "writer",
-    "proof": "writer-proof"
+    "code": "writer-login-code"
   },
   "sessionWriterResponse": {
     "token": "writer-token",
@@ -38,8 +34,7 @@
   },
   "permissionRequest": {
     "enabled": false,
-    "expectedRevision": 2,
-    "confirmation": "confirmation-close"
+    "expectedRevision": 2
   },
   "permissionResponse": {
     "writeEnabled": false,
@@ -62,8 +57,14 @@
   },
   "monthResponse": {
     "days": [
-      { "day": "2026-12-26", "count": 1 },
-      { "day": "2026-12-27", "count": 1 }
+      {
+        "day": "2026-12-26",
+        "count": 1
+      },
+      {
+        "day": "2026-12-27",
+        "count": 1
+      }
     ]
   },
   "dayReadRequest": {
@@ -125,19 +126,31 @@
   },
   "errors": {
     "writeDisabled": {
-      "error": { "code": "WRITE_DISABLED", "retryable": false },
+      "error": {
+        "code": "WRITE_DISABLED",
+        "retryable": false
+      },
       "requestId": "req_1"
     },
     "sessionExpired": {
-      "error": { "code": "SESSION_EXPIRED", "retryable": false },
+      "error": {
+        "code": "SESSION_EXPIRED",
+        "retryable": false
+      },
       "requestId": "req_2"
     },
     "revisionConflict": {
-      "error": { "code": "REVISION_CONFLICT", "retryable": false },
+      "error": {
+        "code": "REVISION_CONFLICT",
+        "retryable": false
+      },
       "requestId": "req_3"
     },
     "unavailable": {
-      "error": { "code": "UNAVAILABLE", "retryable": true },
+      "error": {
+        "code": "UNAVAILABLE",
+        "retryable": true
+      },
       "requestId": "req_4"
     }
   }

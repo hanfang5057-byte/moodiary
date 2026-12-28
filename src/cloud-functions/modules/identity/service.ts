@@ -7,7 +7,7 @@ import type {
 import { todayInZone } from '../../../shared/datetime.js';
 import { MAX_TOKEN_CODE_POINTS } from '../../../shared/limits.js';
 import { err, ok, type Result } from '../../../shared/result.js';
-import type { Clock, SessionScope } from '../../ports.js';
+import type { Clock } from '../../ports.js';
 import type { IdentityDeps, IdentityStore, Principal, StoredSession, TokenCodec } from './ports.js';
 
 export const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
@@ -16,17 +16,6 @@ export async function createSession(
   deps: IdentityDeps,
   input: SessionRequest,
 ): Promise<Result<SessionResponse, ErrorCode>> {
-  const proven = await deps.proofs.verify({
-    purpose: input.mode,
-    proof: input.proof,
-    code: input.code,
-  });
-  if (!proven.ok) {
-    return err(proven.error);
-  }
-  if (!proven.value) {
-    return err(input.mode === 'writer' ? 'SOURCE_UNVERIFIED' : 'FORBIDDEN');
-  }
   const exchanged = await deps.wechat.exchangeCode(input.code);
   if (!exchanged.ok) {
     return err(exchanged.error);
@@ -39,7 +28,6 @@ export async function createSession(
     openid: exchanged.value,
     codeHash: deps.tokens.loginCodeHash(deps.appId, input.code),
     tokenHash: issued.tokenHash,
-    scope: input.mode,
     expiresAtIso: deps.clock.toUtcIso(expiresAtMs),
   });
   if (!created.ok) {
@@ -73,7 +61,6 @@ function toPrincipal(session: StoredSession): Principal {
     zone: session.zone,
     writeEnabled: session.writeEnabled,
     revision: session.revision,
-    scope: session.scope,
     issuedRevision: session.issuedRevision,
   };
 }
@@ -105,36 +92,17 @@ export async function authenticate(
   return ok(toPrincipal(found.value));
 }
 
-export async function withScope<T>(
+export async function withSession<T>(
   deps: AuthDeps,
   authorization: string | null,
-  scope: SessionScope,
   action: (principal: Principal) => Promise<Result<T, ErrorCode>>,
 ): Promise<Result<T, ErrorCode>> {
   const principal = await authenticate(deps, authorization);
   if (!principal.ok) {
     return err(principal.error);
   }
-  if (principal.value.scope !== scope) {
-    return err('FORBIDDEN');
-  }
+
   return action(principal.value);
-}
-
-export function withReader<T>(
-  deps: AuthDeps,
-  authorization: string | null,
-  action: (principal: Principal) => Promise<Result<T, ErrorCode>>,
-): Promise<Result<T, ErrorCode>> {
-  return withScope(deps, authorization, 'reader', action);
-}
-
-export function withWriter<T>(
-  deps: AuthDeps,
-  authorization: string | null,
-  action: (principal: Principal) => Promise<Result<T, ErrorCode>>,
-): Promise<Result<T, ErrorCode>> {
-  return withScope(deps, authorization, 'writer', action);
 }
 
 export async function readAccountSummary(

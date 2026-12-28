@@ -159,3 +159,16 @@ it('maps error envelopes, malformed responses and network failures', async () =>
     error: { code: 'UNAVAILABLE', retryable: true, requestId: null },
   });
 });
+
+it('sends only auth and content type', async () => {
+  const client = createApiClient({
+    baseUrl: 'https://example.test',
+  });
+  client.setToken('reader-token');
+  success(200, fixtures.accountResponse);
+  await client.readAccount();
+  expect(lastRequest?.header).toStrictEqual({
+    'content-type': 'application/json',
+    Authorization: 'Bearer reader-token',
+  });
+});

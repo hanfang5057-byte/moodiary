@@ -1,4 +1,4 @@
-import { textContent, type ToolResult } from './result.js';
+import { textContent, type ToolResult } from '../../_shared/tool-result.js';
 
 export interface ProbeImageInput {
   readonly imagePath?: string;

@@ -80,10 +80,9 @@
           "observedHeaderNames": {
             "type": "array",
             "items": { "type": "string" }
-          },
-          "sourceProof": { "type": "string" }
+          }
         },
-        "required": ["accountKey", "observedHeaderNames", "sourceProof"]
+        "required": ["accountKey", "observedHeaderNames"]
       }
     }
   ]

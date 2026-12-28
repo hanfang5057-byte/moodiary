@@ -18,7 +18,6 @@ function principal(overrides: Partial<Principal> = {}): Principal {
     zone: 'Asia/Shanghai',
     writeEnabled: true,
     revision: 2,
-    scope: 'writer',
     issuedRevision: 2,
     ...overrides,
   };
@@ -96,7 +95,7 @@ it('appends through a writer token bound to the current revision and request dig
   );
 });
 
-it('rejects writes from the wrong scope, disabled consent and stale revisions', async () => {
+it('rejects writes from disabled consent and stale revisions', async () => {
   let stored = false;
   const deps = baseDeps({
     store: {
@@ -113,9 +112,6 @@ it('rejects writes from the wrong scope, disabled consent and stale revisions', 
       },
     },
   });
-  expect(await appendEntry(deps, principal({ scope: 'reader' }), 'op-1', input)).toStrictEqual(
-    err('FORBIDDEN'),
-  );
   expect(await appendEntry(deps, principal({ writeEnabled: false }), 'op-1', input)).toStrictEqual(
     err('WRITE_DISABLED'),
   );

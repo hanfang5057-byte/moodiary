@@ -7,9 +7,7 @@ import {
   createSession,
   readAccountSummary,
   readBearerToken,
-  withReader,
-  withScope,
-  withWriter,
+  withSession,
   type AuthDeps,
 } from './service.js';
 import type { IdentityDeps, IdentityStore, Principal, StoredSession, TokenCodec } from './ports.js';
@@ -19,8 +17,6 @@ const now = 1798389000000;
 const expiresAt = now + SESSION_TTL_MS;
 const sessionRequest = {
   code: 'reader-login-code',
-  mode: 'reader' as const,
-  proof: 'reader-proof',
 };
 
 function baseDeps(overrides: Partial<IdentityDeps> = {}): IdentityDeps {
@@ -28,9 +24,6 @@ function baseDeps(overrides: Partial<IdentityDeps> = {}): IdentityDeps {
     appId: 'wx_test_app',
     wechat: {
       exchangeCode: () => resolved(ok('openid-a')),
-    },
-    proofs: {
-      verify: () => resolved(ok(true)),
     },
     tokens: {
       issue: () => ({ token: 'token-sample', tokenHash: 'hash-sample' }),
@@ -69,7 +62,7 @@ function baseDeps(overrides: Partial<IdentityDeps> = {}): IdentityDeps {
   };
 }
 
-it('creates a session only after proof verification and WeChat code exchange succeed', async () => {
+it('creates a session only after WeChat code exchange succeeds', async () => {
   expect(SESSION_TTL_MS).toBe(7_200_000);
   expect(expiresAt).toBe(now + 7_200_000);
   const order: string[] = [];
@@ -79,12 +72,6 @@ it('creates a session only after proof verification and WeChat code exchange suc
       exchangeCode: (code) => {
         order.push(`code:${code}`);
         return resolved(ok('openid-a'));
-      },
-    },
-    proofs: {
-      verify: (input) => {
-        order.push(`proof:${input.purpose}:${input.proof}`);
-        return resolved(ok(true));
       },
     },
     tokens: {
@@ -120,40 +107,14 @@ it('creates a session only after proof verification and WeChat code exchange suc
       revision: 0,
     }),
   );
-  expect(order).toStrictEqual(['proof:reader:reader-proof', 'code:reader-login-code']);
+  expect(order).toStrictEqual(['code:reader-login-code']);
   expect(created).toStrictEqual({
     appId: 'wx_test_app',
     openid: 'openid-a',
     codeHash: 'login:wx_test_app:reader-login-code',
     tokenHash: 'hash-sample',
-    scope: 'reader',
     expiresAtIso: `iso_${expiresAt}`,
   });
-});
-
-it('fails closed for unverified proofs before exchanging the login code', async () => {
-  let exchanged = false;
-  const deps = baseDeps({
-    proofs: { verify: () => resolved(ok(false)) },
-    wechat: {
-      exchangeCode: () => {
-        exchanged = true;
-        return resolved(ok('openid-a'));
-      },
-    },
-  });
-  expect(await createSession(deps, sessionRequest)).toStrictEqual(err('FORBIDDEN'));
-  expect(await createSession(deps, { ...sessionRequest, mode: 'writer' })).toStrictEqual(
-    err('SOURCE_UNVERIFIED'),
-  );
-  expect(exchanged).toBe(false);
-
-  expect(
-    await createSession(
-      baseDeps({ proofs: { verify: () => resolved(err('UNAVAILABLE')) } }),
-      sessionRequest,
-    ),
-  ).toStrictEqual(err('UNAVAILABLE'));
 });
 
 it('propagates WeChat exchange and store failures without issuing a token', async () => {
@@ -206,7 +167,6 @@ function storedSession(overrides: Partial<StoredSession> = {}): StoredSession {
     zone: 'Asia/Shanghai',
     writeEnabled: true,
     revision: 2,
-    scope: 'reader',
     issuedRevision: 2,
     expiresAtMs: now + 1,
     ...overrides,
@@ -241,7 +201,6 @@ it('authenticates a live session and rejects missing, unknown and expired tokens
       zone: 'Asia/Shanghai',
       writeEnabled: true,
       revision: 2,
-      scope: 'reader',
       issuedRevision: 2,
     }),
   );
@@ -258,41 +217,25 @@ it('authenticates a live session and rejects missing, unknown and expired tokens
   ).toStrictEqual(err('SESSION_EXPIRED'));
 });
 
-it('enforces the session scope before running an action', async () => {
-  const reader = authDeps(ok(storedSession({ scope: 'reader' })));
-  const writer = authDeps(ok(storedSession({ scope: 'writer' })));
-  const principal: Principal = {
-    accountKey: 'acc_sample',
-    zone: 'Asia/Shanghai',
-    writeEnabled: true,
-    revision: 2,
-    scope: 'reader',
-    issuedRevision: 2,
+it('runs an action only for an authenticated account', async () => {
+  const deps = authDeps(ok(storedSession({})));
+  const seen: string[] = [];
+  const action = (user: Principal) => {
+    seen.push(user.accountKey);
+    return resolved(ok(user.accountKey));
   };
-  expect(await withScope(reader, 'Bearer abc', 'reader', () => resolved(ok('done')))).toStrictEqual(
-    ok('done'),
-  );
-  expect(await withScope(reader, 'Bearer abc', 'writer', () => resolved(ok('bad')))).toStrictEqual(
-    err('FORBIDDEN'),
-  );
-  expect(await withScope(reader, null, 'reader', () => resolved(ok('bad')))).toStrictEqual(
-    err('SESSION_EXPIRED'),
-  );
-  expect(await withReader(reader, 'Bearer abc', () => resolved(ok(principal)))).toStrictEqual(
-    ok(principal),
-  );
-  expect(await withWriter(writer, 'Bearer abc', () => resolved(ok('written')))).toStrictEqual(
-    ok('written'),
+  expect(await withSession(deps, null, action)).toStrictEqual(err('SESSION_EXPIRED'));
+  expect(seen).toStrictEqual([]);
+  expect(await withSession(deps, 'Bearer abc', action)).toStrictEqual(
+    ok(storedSession({}).accountKey),
   );
 });
-
 it('returns the account summary with today derived from the account zone', async () => {
   const principal: Principal = {
     accountKey: 'acc_sample',
     zone: 'Asia/Shanghai',
     writeEnabled: false,
     revision: 0,
-    scope: 'reader',
     issuedRevision: 0,
   };
   const deps = baseDeps();

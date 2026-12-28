@@ -28,7 +28,6 @@ it('updates permission through the atomic RPC and validates the reply', async ()
       accountKey: 'acc_sample',
       enabled: false,
       expectedRevision: 2,
-      confirmationHash: 'confirmation-hash',
     }),
   ).toStrictEqual(ok({ writeEnabled: false, revision: 3 }));
   expect(calls).toStrictEqual([
@@ -38,7 +37,6 @@ it('updates permission through the atomic RPC and validates the reply', async ()
         p_account_id: 'acc_sample',
         p_enabled: false,
         p_expected_revision: 2,
-        p_confirmation_hash: 'confirmation-hash',
       },
     },
   ]);
@@ -47,7 +45,6 @@ it('updates permission through the atomic RPC and validates the reply', async ()
       accountKey: 'acc_sample',
       enabled: true,
       expectedRevision: 2,
-      confirmationHash: 'hash',
     }),
   ).toStrictEqual(err('REVISION_CONFLICT'));
   expect(
@@ -55,7 +52,6 @@ it('updates permission through the atomic RPC and validates the reply', async ()
       accountKey: 'acc_sample',
       enabled: true,
       expectedRevision: 2,
-      confirmationHash: 'hash',
     }),
   ).toStrictEqual(err('UNAVAILABLE'));
 });

@@ -20,7 +20,6 @@ const storedSessionSchema = z.strictObject({
   zone: z.string().min(1),
   writeEnabled: z.boolean(),
   revision: z.number().int().nonnegative(),
-  scope: z.enum(['reader', 'writer']),
   issuedRevision: z.number().int().nonnegative(),
   expiresAtMs: z.number().int().nonnegative(),
 });
@@ -43,7 +42,6 @@ export function createIdentityStore(api: DataApi): IdentityStore {
         p_openid: input.openid,
         p_code_hash: input.codeHash,
         p_token_hash: input.tokenHash,
-        p_scope: input.scope,
         p_expires_at: input.expiresAtIso,
       });
       const decoded = decodeRpc(result, accountSessionSchema);

@@ -5,7 +5,6 @@ export const p0IdentityResponseSchema = z
   .object({
     accountKey: z.string().regex(/^[0-9a-f]{64}$/),
     observedHeaderNames: z.array(z.string().min(1)),
-    sourceProof: z.literal('unverified'),
   })
   .strict();
 

@@ -26,14 +26,12 @@ const readerSession = {
   zone: 'Asia/Shanghai',
   writeEnabled: true,
   revision: 2,
-  scope: 'reader',
   issuedRevision: 2,
   expiresAtMs: 9999999999999,
 };
 
 const writerSession = {
   ...readerSession,
-  scope: 'writer',
 };
 
 type FetchLike = (input: URL | string | Request, init?: RequestInit) => Promise<Response>;
@@ -100,21 +98,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('stays fail-closed for session proof issuance', async () => {
+it('rejects client roles and exchanges only the WeChat code', async () => {
+  const calls = stubFetch(
+    Response.json({ openid: 'test-user' }),
+    Response.json({
+      accountKey: 'acc_sample',
+      zone: 'Asia/Shanghai',
+      writeEnabled: false,
+      revision: 0,
+    }),
+  );
+  expect(
+    (await sessionPost(postContext({ ...fixtures.sessionReaderRequest, mode: 'writer' }))).status,
+  ).toBe(400);
+  expect(
+    (await sessionPost(postContext({ ...fixtures.sessionWriterRequest, proof: 'test' }))).status,
+  ).toBe(400);
+  expect(calls).toHaveLength(0);
   const response = await sessionPost(postContext(fixtures.sessionWriterRequest));
-  expect(response.status).toBe(403);
-  const body: unknown = await response.json();
-  expect(errorResponseSchema.parse(body)).toMatchObject({
-    error: { code: 'SOURCE_UNVERIFIED', retryable: false },
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    accountKey: 'acc_sample',
+    writeEnabled: false,
+    revision: 0,
   });
-
-  const reader = await sessionPost(postContext(fixtures.sessionReaderRequest));
-  expect(reader.status).toBe(403);
-  expect(await reader.json()).toMatchObject({
-    error: { code: 'FORBIDDEN', retryable: false },
-  });
+  expect(calls).toHaveLength(2);
 });
-
 it('reads the account summary with a reader bearer token', async () => {
   const calls = stubFetch(
     Response.json(readerSession),
@@ -145,19 +154,19 @@ it('reads the account summary with a reader bearer token', async () => {
   ]);
 });
 
-it('keeps permission changes closed until a verifiable confirmation exists', async () => {
-  const calls = stubFetch(Response.json(readerSession));
+it('requires a live session and applies the requested revision to its owner', async () => {
+  const calls = stubFetch(Response.json(readerSession), Response.json(fixtures.permissionResponse));
+  expect((await permissionPost(postContext(fixtures.permissionRequest))).status).toBe(401);
   const response = await permissionPost(
-    postContext(fixtures.permissionRequest, { authorization: 'Bearer reader-token' }),
+    postContext(fixtures.permissionRequest, { authorization: 'Bearer user-token' }),
   );
-  expect(response.status).toBe(403);
-  expect(await response.json()).toMatchObject({
-    error: { code: 'FORBIDDEN', retryable: false },
-  });
-  expect(calls).toHaveLength(1);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toStrictEqual(fixtures.permissionResponse);
+  expect(calls[1]?.init?.body).toBe(
+    JSON.stringify({ p_account_id: 'acc_sample', p_enabled: false, p_expected_revision: 2 }),
+  );
 });
-
-it('appends an entry with writer scope, idempotency key and the shared receipt', async () => {
+it('appends an entry with a user session, idempotency key and the shared receipt', async () => {
   const calls = stubFetch(Response.json(writerSession), Response.json(fixtures.appendResponse));
   const response = await appendPost(
     postContext(fixtures.appendRequest, {

@@ -38,7 +38,7 @@ const appConfig = z
           z.object({
             name: z.string().min(1),
             description: z.string().min(1),
-            path: z.literal('skills/validation'),
+            path: z.string().min(1),
           }),
         )
         .min(1),
@@ -47,6 +47,11 @@ const appConfig = z
   })
   .parse(json(join(root, 'app.json')));
 const { pages } = appConfig;
+assert.deepEqual(pages, ['pages/today/index']);
+assert.deepEqual(
+  appConfig.agent.skills.map((skill) => skill.path),
+  ['skills/journal'],
+);
 function checkRegistration(name: string, globalName: string): void {
   let calls = 0;
   runInNewContext(
@@ -64,7 +69,7 @@ function checkRegistration(name: string, globalName: string): void {
   assert.equal(calls, 1, name);
 }
 checkRegistration('app', 'App');
-for (const page of pages) {
+for (const page of [...pages, 'pages/index/index', 'pages/diag/index']) {
   checkRegistration(page, 'Page');
   assert.ok(readFileSync(join(root, page + '.wxml'), 'utf8').trim());
   assert.ok(readFileSync(join(root, page + '.wxss'), 'utf8').trim());
@@ -86,6 +91,14 @@ const diagConfig = z
   })
   .parse(json(join(root, 'pages/diag/index.json')));
 assert.equal(diagConfig.usingComponents['page-shell'], '../../components/page-shell/index');
+const todayConfig = z
+  .object({
+    usingComponents: z.object({
+      'page-shell': z.literal('../../components/page-shell/index'),
+    }),
+  })
+  .parse(json(join(root, 'pages/today/index.json')));
+assert.equal(todayConfig.usingComponents['page-shell'], '../../components/page-shell/index');
 let componentRegistrations = 0;
 runInNewContext(
   readFileSync(join(root, 'components/page-shell/index.js'), 'utf8'),
@@ -110,41 +123,54 @@ const edgeoneConfig = z
   })
   .parse(json('dist/edgeone.json'));
 assert.equal(edgeoneConfig.integrations.postgres.migrations, 'db/migrations');
-const skillRoot = join(root, 'skills/validation');
-const { apis } = z
-  .object({ apis: z.array(z.object({ name: z.string().min(1) })).min(1) })
-  .parse(json(join(skillRoot, 'mcp.json')));
-assert.deepEqual(
-  apis.map((api) => api.name),
-  ['probeRuntime', 'probeImage', 'probeAccount'],
-);
-for (const file of ['SKILL.md', 'index.js', 'mcp.json']) {
-  assert.ok(existsSync(join(skillRoot, file)));
-}
-const registeredSkillNames: string[] = [];
-const createdSkillPaths: string[] = [];
-runInNewContext(
-  readFileSync(join(skillRoot, 'index.js'), 'utf8'),
+const expectedSkills = [
   {
-    wx: {
-      modelContext: {
-        createSkill: (path: string) => {
-          createdSkillPaths.push(path);
-          return {
-            registerAPI: (name: string) => {
-              registeredSkillNames.push(name);
-            },
-          };
+    path: 'skills/validation',
+    apis: ['probeRuntime', 'probeImage', 'probeAccount'],
+  },
+  {
+    path: 'skills/journal',
+    apis: ['append_entry'],
+  },
+];
+for (const expected of expectedSkills) {
+  const skillRoot = join(root, expected.path);
+  const { apis } = z
+    .object({ apis: z.array(z.object({ name: z.string().min(1) })).min(1) })
+    .parse(json(join(skillRoot, 'mcp.json')));
+  assert.deepEqual(
+    apis.map((api) => api.name),
+    expected.apis,
+    expected.path,
+  );
+  for (const file of ['SKILL.md', 'index.js', 'mcp.json']) {
+    assert.ok(existsSync(join(skillRoot, file)), `${expected.path}/${file}`);
+  }
+  const registeredSkillNames: string[] = [];
+  const createdSkillPaths: string[] = [];
+  runInNewContext(
+    readFileSync(join(skillRoot, 'index.js'), 'utf8'),
+    {
+      wx: {
+        modelContext: {
+          createSkill: (path: string) => {
+            createdSkillPaths.push(path);
+            return {
+              registerAPI: (name: string) => {
+                registeredSkillNames.push(name);
+              },
+            };
+          },
         },
       },
+      module: { exports: {} },
+      exports: {},
     },
-    module: { exports: {} },
-    exports: {},
-  },
-  { timeout: 1000 },
-);
-assert.deepEqual(createdSkillPaths, ['skills/validation']);
-assert.deepEqual(registeredSkillNames, ['probeRuntime', 'probeImage', 'probeAccount']);
+    { timeout: 1000 },
+  );
+  assert.deepEqual(createdSkillPaths, [expected.path]);
+  assert.deepEqual(registeredSkillNames, expected.apis);
+}
 assert.ok(existsSync('dist/cloud-functions/api/p0/identity.js'));
 assert.ok(existsSync('dist/cloud-functions/api/p0/transaction.js'));
 for (const route of [
@@ -180,5 +206,12 @@ for (const file of readdirSync('src/db/migrations', { recursive: true, encoding:
 }
 for (const file of readdirSync('dist', { recursive: true, encoding: 'utf8' })) {
   assert.doesNotMatch(file, /\.test\.|\.ts$|tsconfig\.json$|(^|\/)\.env/);
+  if (file.endsWith('.js')) {
+    assert.doesNotMatch(
+      readFileSync(join('dist', file), 'utf8'),
+      /LITTLE_DAYS_BUILD_(?:API_BASE|E2E_READER_TOKEN|E2E_ACCOUNT_KEY|E2E_PREVIEW_COOKIE)/,
+      `${file} 仍包含未替换的构建期地址占位符`,
+    );
+  }
 }
 process.stdout.write('Built mini program, cloud function and migrations verified.\n');

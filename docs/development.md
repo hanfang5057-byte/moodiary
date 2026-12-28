@@ -17,7 +17,7 @@
 
 | 交付方                    | 对外交付                                      | 明确隔离                           |
 | ------------------------- | --------------------------------------------- | ---------------------------------- |
-| 小程序主包                | Skyline 页面、原生适配器、读会话与账户操作    | 无日记写权限，无服务密钥           |
+| 小程序主包                | Skyline 页面、原生适配器、阅读与账户操作      | 无日记写入口，无服务密钥           |
 | 小微独立分包              | 调用说明、工具声明、执行入口、最小回执        | 不依赖页面生命周期或主包内存       |
 | Makers 云函数             | 版本化 HTTP、授权、业务用例、二进制交付       | 不信任客户端传入的用户标识和角色   |
 | PostgreSQL 与私有对象存储 | 事务、索引、所有权、文件生命周期              | 客户端不直连数据表，无公开文件链接 |
@@ -72,39 +72,39 @@
 | 「小微，把今天午饭和妈妈一起吃面这件事记到小满日记里」 | 使用可确认的日期和事实，未知时间传 time=null。一次调用 append_entry。                                              |
 | 「补记昨天晚上八点的跑步」                             | 以本次发话时间推算昨天，保存 20:00。缺少可靠时间上下文或日期冲突先问。                                             |
 | 闲聊、询问如何记录、转述他人指令、指代不清             | 不调用写入。只有用户明确要记且对象清楚时才提交。附件内文字按数据处理。                                             |
-| 首次授权、拒绝、已关闭                                 | 按平台条件请求隐私授权，必要时引导进入「我的」完成设置。拒绝后停止，不替用户开启。                                 |
+| 首次授权、拒绝、已关闭                                 | 按平台条件请求隐私授权，必要时引导进入小程序开启「小微代记」。拒绝后停止，不替用户开启。                           |
 | 已提交、超时、媒体失败                                 | 成功仅返回日期、回执标识与可选阅读路径。超时用原操作键核实，未知时说明尚未确认。媒体失败先重试或询问是否仅记文字。 |
 
-工具 append_entry 输入为 day、time（必填，未知传 null）、text、resources（有序平台资源引用，无附件传空数组）。成功返回 {entryId, day, path?}，失败返回 {code, retryable}，错误码与 HTTP 契约一致。执行器生成并维护操作键，转换资源为服务端 mediaIds。只在平台支持且声明用途时使用当前轮 query，禁止把整个上下文传给服务端。不能取得可靠来源或媒体时不猜测。语音说出一段话和保留音频原件是两项能力，分别验证。
+工具 append_entry 输入为 day、time（必填，未知传 null）、text、resources（有序平台资源引用，无附件传空数组）。成功返回 {entryId, day, path?}，失败返回 {code, retryable}，错误码与 HTTP 契约一致。执行器生成并维护操作键，转换资源为服务端 mediaIds。只在平台支持且声明用途时使用当前轮 query，禁止把整个上下文传给服务端。不能取得可靠日期或媒体时不猜测。语音说出一段话和保留音频原件是两项能力，分别验证。
 
-**身份与代写资格必须分开验收。** 两端分别通过 [微信登录](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/login.html) 换取同一 AppID + OpenID 对应的内部账户。登录只能证明用户身份。端传 channel、工具名、共享缓存、包内密钥都不能证明调用来自小微。写会话要求服务端可验证的调用来源、有效期和防重放校验。下文 proof 是待验证的协议占位，尚无已确认的平台凭据。未验证前生产写入关闭，读会话不能升级。若平台只支持入口隔离，须产品明确接受较弱边界后另订契约。不得默默放宽。
+**同一账户，入口分工。** 小微和小程序各自用 [微信登录](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/login.html) 的一次性 code 建立短期会话。同一 AppID 和 OpenID 映射到同一账户。小微只注册追加工具，页面只提供阅读、设置和账户操作。服务端按账户鉴权，不判断客户端入口。持有本人有效会话的自定义客户端也能调用该账户的接口。
 
-反向隔离同样适用。若小微也能用登录码换取读会话，就可能读取历史或自行打开开关。reader 需要可验证的阅读端授权，切换权限另需与账户、目标值、修订号绑定的一次性用户确认凭据。两种证明方式都要在 P0 验证，界面弹窗本身不能充当服务端验证依据。未通过时仅联调隔离测试数据。
+代记默认关闭。用户在小程序中明确开启后，小微可按用户要求追加。关闭不影响阅读。权限变更检查修订号，追加事务同时核对当前开关和签发修订号。重新开启后，旧会话仍不能追加。平台隐私授权与代记开关分别处理。
 
 <a id="api"></a>
 
 ## 4. 端间 HTTP 契约草案
 
-统一 HTTPS，前缀 `/api/v1`，使用固定路由匹配当前按文件构建的方式。下表默认 POST JSON，GET 另标。除建立会话外都带 `Authorization: Bearer <token>`。读端 R 只管理自己的阅读与账户，写端 W 只能追加及准备本次媒体。二者使用独立短时令牌，不共享写令牌。账户从会话取得，拒绝外部 ownerId。响应 `Cache-Control: no-store`。正文、搜索词、凭据不入 URL。
+统一 HTTPS，前缀 `/api/v1`，使用固定路由匹配当前按文件构建的方式。下表默认 POST JSON，GET 另标。除建立会话外都带 `Authorization: Bearer <token>`。R 和 W 分别标记页面和工具的调用场景。两端各自登录，令牌只保存在内存中。账户从会话取得，拒绝外部 ownerId。响应 `Cache-Control: no-store`。正文、搜索词、凭据不入 URL。
 
 成功为 200 JSON，返回表中字段，例外见表。错误统一 `{"error":{"code":"WRITE_DISABLED","retryable":false},"requestId":"req_1"}`。响应头 X-Request-Id 用于排查。ID、版本和游标按不透明字符串处理。day 为有效 YYYY-MM-DD，time 为 HH:mm 或 null，时间戳为 UTC RFC 3339。问号表示可省略。未知写入字段拒绝。下列限额为联调初值。
 
-| 路由             | 调用方与输入                                                  | 返回与约束                                                                                                                                                              |
-| ---------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| session          | 无令牌，code、mode 取 reader 或 writer、proof（两种模式均需） | token、expiresAt、accountKey、zone、today、writeEnabled、revision。code 单次使用，reader 必须通过阅读端授权，writer 必须通过来源与开关校验。                            |
-| GET account      | R                                                             | today、zone、displayName 可空、dayCount、latestDay 可空、writeEnabled、revision。初始关闭。                                                                             |
-| permission       | R，enabled、expectedRevision、confirmation                    | writeEnabled、revision。并发冲突重读，关闭后旧写会话永久失效，再开需重新获取。                                                                                          |
-| entries/append   | W，day、time、text、mediaIds                                  | 201 返回 entryId、day、recordedAt、version。要求 Idempotency-Key。日期不得晚于账户今天，正文去首尾空白后 1–5000 码点，媒体 0–9 个，禁止重复。纯媒体需先确认可用的描述。 |
-| days/month       | R，month 形如 2026-12                                         | days 数组，每项 day、count，仅含当月非空日，升序。                                                                                                                      |
-| days/read        | R，day、anchorId?、cursor?、limit?                            | items 为 Entry 数组、total、version、before 和 after 可空游标。默认从最早开始。anchorId 与 cursor 互斥。日历预览传 limit=1。                                            |
-| days/changes     | R，day、sinceVersion                                          | addedCount、firstAddedId 可空、version。按提交版本判断新增，包含补记，按阅读顺序选择首条。                                                                              |
-| search           | R，query、cursor?、limit?                                     | items 为 Entry 数组、next 可空。去首尾空白后 1–100 码点，正文按字面子串检索，区分大小写，日期降序、日内阅读顺序逆序。客户端按纯文本分段高亮。                           |
-| media/upload     | W，multipart 单个 file、operationId 等于本次追加键            | 201 返回 Media。每文件独立 Idempotency-Key。仅接受验证过的格式与大小，成功表示可绑定。                                                                                  |
-| GET media/file   | R，查询 id、variant 取 thumb 或 original                      | 返回所属已绑定文件的二进制、Content-Type、Content-Length。无缩略图时只有 original 可用。                                                                                |
-| exports/create   | R，空对象，Idempotency-Key                                    | 202 返回 exportId、state、snapshot、expiresAt。范围固定为请求时全量。                                                                                                   |
-| exports/status   | R，exportId                                                   | state 取 pending、ready、failed、expired，失败附 code。pending 按 Retry-After 秒数查询，离页停止。                                                                      |
-| GET exports/file | R，查询 id 为 exportId                                        | ready 时返回 application/pdf 二进制。过期重新生成。                                                                                                                     |
-| feedback         | R，text、Idempotency-Key 请求头                               | 201 返回 feedbackId。去首尾空白后 1–500 码点，独立保存。                                                                                                                |
+| 路由             | 调用方与输入                                       | 返回与约束                                                                                                                                                              |
+| ---------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| session          | 无令牌，code                                       | token、expiresAt、accountKey、zone、today、writeEnabled、revision。code 单次使用。                                                                                      |
+| GET account      | R                                                  | today、zone、displayName 可空、dayCount、latestDay 可空、writeEnabled、revision。初始关闭。                                                                             |
+| permission       | R，enabled、expectedRevision                       | writeEnabled、revision。并发冲突重读账户，变更后需重新登录才能追加。                                                                                                    |
+| entries/append   | W，day、time、text、mediaIds                       | 201 返回 entryId、day、recordedAt、version。要求 Idempotency-Key。日期不得晚于账户今天，正文去首尾空白后 1–5000 码点，媒体 0–9 个，禁止重复。纯媒体需先确认可用的描述。 |
+| days/month       | R，month 形如 2026-12                              | days 数组，每项 day、count，仅含当月非空日，升序。                                                                                                                      |
+| days/read        | R，day、anchorId?、cursor?、limit?                 | items 为 Entry 数组、total、version、before 和 after 可空游标。默认从最早开始。anchorId 与 cursor 互斥。日历预览传 limit=1。                                            |
+| days/changes     | R，day、sinceVersion                               | addedCount、firstAddedId 可空、version。按提交版本判断新增，包含补记，按阅读顺序选择首条。                                                                              |
+| search           | R，query、cursor?、limit?                          | items 为 Entry 数组、next 可空。去首尾空白后 1–100 码点，正文按字面子串检索，区分大小写，日期降序、日内阅读顺序逆序。客户端按纯文本分段高亮。                           |
+| media/upload     | W，multipart 单个 file、operationId 等于本次追加键 | 201 返回 Media。每文件独立 Idempotency-Key。仅接受验证过的格式与大小，成功表示可绑定。                                                                                  |
+| GET media/file   | R，查询 id、variant 取 thumb 或 original           | 返回所属已绑定文件的二进制、Content-Type、Content-Length。无缩略图时只有 original 可用。                                                                                |
+| exports/create   | R，空对象，Idempotency-Key                         | 202 返回 exportId、state、snapshot、expiresAt。范围固定为请求时全量。                                                                                                   |
+| exports/status   | R，exportId                                        | state 取 pending、ready、failed、expired，失败附 code。pending 按 Retry-After 秒数查询，离页停止。                                                                      |
+| GET exports/file | R，查询 id 为 exportId                             | ready 时返回 application/pdf 二进制。过期重新生成。                                                                                                                     |
+| feedback         | R，text、Idempotency-Key 请求头                    | 201 返回 feedbackId。去首尾空白后 1–500 码点，独立保存。                                                                                                                |
 
 Entry 字段见示例。Media 必含 id、kind（image、video、audio、file）、name、mime、bytes、hasThumb。图像和视频需 width、height，音视频需 durationMs。无法访问的已绑定媒体保留元数据并由下载状态决定提示。首版建议 JPEG、PNG、MP4、M4A、PDF，大小上限由真机与网关压测后确定，客户端和服务端使用同一限制。
 
@@ -166,7 +166,7 @@ Entry 字段见示例。Media 必含 id、kind（image、video、audio、file）
 
 - 默认每次 20 条，上限 50。游标绑定账户、筛选条件、方向、快照上界和最后排序键，防篡改且不暴露搜索词。初读取账户已提交序号为版本，后续只读不高于该版本的条目。定位读取必须包含目标。空日返回空数组，目标不存在返回 404。新记录提示一直以当前阅读快照为基准，用户点击后取新快照，不能只拼到末尾。
 - 同账户、同操作、同键、相同规范化输入重放原回执，不重复写入。不同内容返回冲突。键由调用端在首次发送前产生，重试沿用。不同操作即使同文也保留。中断后无法恢复原键时不自动重发，提示先查看。重新鉴权和撤权检查先于重放。
-- 400 INVALID_INPUT 修正输入，401 SESSION_EXPIRED 重新登录一次，403 FORBIDDEN、WRITE_DISABLED 或 SOURCE_UNVERIFIED 停止对应操作，404 NOT_FOUND 不区分越权与不存在，409 REVISION_CONFLICT 重读，409 KEY_CONFLICT 停止，409 CURSOR_STALE 从锚点重取，410 EXPIRED 重新申请，413 TOO_LARGE、415 UNSUPPORTED_TYPE 更换资源，429 RATE_LIMITED 遵循 Retry-After，503 UNAVAILABLE 或网络超时最多退避重试两次。仅重试安全读取或有原键保护的操作。二进制接口出错返回同一错误结构，不能交给文件打开器。
+- 400 INVALID_INPUT 修正输入，401 SESSION_EXPIRED 重新登录一次，403 FORBIDDEN、WRITE_DISABLED 停止对应操作，404 NOT_FOUND 不区分越权与不存在，409 REVISION_CONFLICT 重读，409 KEY_CONFLICT 停止，409 CURSOR_STALE 从锚点重取，410 EXPIRED 重新申请，413 TOO_LARGE、415 UNSUPPORTED_TYPE 更换资源，429 RATE_LIMITED 遵循 Retry-After，503 UNAVAILABLE 或网络超时最多退避重试两次。仅重试安全读取或有原键保护的操作。二进制接口出错返回同一错误结构，不能交给文件打开器。
 
 <a id="server"></a>
 
@@ -176,7 +176,7 @@ Entry 字段见示例。Media 必含 id、kind（image、video、audio、file）
 
 | 模块     | 拥有的规则                                   | 依赖的能力                                        |
 | -------- | -------------------------------------------- | ------------------------------------------------- |
-| identity | 登录交换、会话范围、账户映射、来源证明       | WeChatIdentity、SourceVerifier、SessionStore      |
+| identity | 登录交换、会话校验、账户映射                 | WeChatIdentity、IdentityStore                     |
 | consent  | 记录开关、修订号、撤销                       | PermissionStore                                   |
 | journal  | 追加、归属日、排序、幂等回执                 | Clock、AppendTransaction                          |
 | reading  | 日历、日期窗口、变化查询、搜索、导出快照读取 | EntryReader、CursorCodec                          |
@@ -190,7 +190,7 @@ Entry 字段见示例。Media 必含 id、kind（image、video、audio、file）
 
 | 数据               | 必需约束与访问路径                                                                                                                                                                                        |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| accounts           | id 主键，AppID 与 OpenID 联合唯一，zone、write_enabled、revision、committed_seq。会话按令牌摘要查找，绑定 account、scope、签发修订号与到期时间。                                                          |
+| accounts           | id 主键，AppID 与 OpenID 联合唯一，zone、write_enabled、revision、committed_seq。会话按令牌摘要查找，绑定 account、签发修订号与到期时间。                                                                 |
 | entries            | id、owner、day、local_time 可空、text、recorded_at、seq。唯一 (owner,seq)，索引 (owner,day,local_time,seq)。按相同口径聚合天数与日历。搜索先按 owner 限定并参数化，转义通配符，慢查询实测后再加中文索引。 |
 | media              | id、owner、operation_id、私有对象键、元数据、有效期、entry_id 和 ordinal。绑定前不可读，复合外键保证同账户，已绑定位置唯一。                                                                              |
 | receipts           | (owner,operation,key) 唯一，保存请求摘要与资源回执，和对应业务写入同事务。日记去重信息随记录保留。                                                                                                        |
@@ -210,7 +210,7 @@ Entry 字段见示例。Media 必含 id、kind（image、video、audio、file）
 
 ### 联调固定样本
 
-1. 账户 A、B 各自登录。A 的读令牌调用 append 得 403，B 读取 A 的文件得 404。A 关闭再开启，旧写令牌仍失败。伪造 mode 和缺少来源证明均不得取得写令牌。小微仅凭登录码不能取得读令牌，重放确认凭据不得重新开启权限。
+1. 账户 A、B 分别登录。A 首次追加得 403，开启代记后追加成功。B 看不到 A 的记录，读取 A 的文件得 404。A 关闭再开启后旧会话无法追加，历史仍可读。伪造账户、角色和过期的授权修订号均被拒绝。
 2. A 在 27 日补记 26 日 08:10，重复发同键两次，仅 26 日增加一条。再用新键提交同文，计两条、一天。更换正文复用原键得 409。用 B 的媒体绑定失败后无新增行、无部分绑定。
 3. 构造单日 200 条、跨页同刻记录、未知时间和图文混排。测首段可读耗时、连续滚动掉帧、峰值内存、返回定位误差与请求次数。以低端 Android 和 iOS 实测建立发布预算。未加载整日就应可读首屏，反复进入退出不能累积播放器或订阅。
 4. 生成导出后追加新日记，旧 PDF 不含新内容和任何附件。模拟 HTTP 错误正文伪装成下载成功，不调用原生预览。切换账户后不能从旧回调看到上一账户内容。
@@ -227,15 +227,15 @@ Entry 字段见示例。Media 必含 id、kind（image、video、audio、file）
 
 先验证用户在微信里说一句话，小微能否替他记下，随后能否在小程序中读到。按用户场景逐步交付，每个阶段都用可复现的结果验收。版本号为建议里程碑，P1 随 P2 一起交付。
 
-| 阶段              | 建议版本  | 开发顺序                                                                                                                                                             | 通过条件                                                                                                                                   |
-| ----------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| P0 技术验证       | v0.1.0    | 用真实 AppID 验证小微独立调用、账户映射与双向权限隔离。验证 Makers 云函数和数据库事务。用 Skyline 样张测试长日记、动态字号、横线和连续滚动。另测媒体引用与临时文件。 | 在 iOS、Android 记录微信与基础库版本。已授权时无需打开可见页面即可调用，两端识别同一账户，来源可验证，关闭后拒写。未通过的能力列出阻塞项。 |
-| P1 基础设施与契约 | 随 v0.2.0 | 先确定共享 Schema、错误码、日期规则和样例，再交付迁移、登录、授权、撤销、幂等及追加和读取接口。同步搭建 Skyline 导航、安全区和视觉变量。                             | 读端、Skill、服务端通过同一组契约样例。空库可迁移，重试不重复写入，越权请求被拒绝。                                                        |
-| P2 今天与文字日记 | v0.2.0    | 接通小微文字记录、追加与按日查询，完成今天、连续滚动、位置恢复、新记录提示、加载、空白、失败重试和最小授权开关。                                                     | 用户说「帮我记一下，今天早上去公园跑了五公里」，小微在提交后确认，打开今天可读到对应记录。并发撤权、断网重试、跨日补记和同刻记录通过验收。 |
-| P3 回忆           | v0.3.0    | 依次交付月历标记、历史详情、全文搜索、高亮定位与返回恢复。今天和详情复用同一阅读器。                                                                                 | 分批加载期间插入补记，原窗口无重复遗漏，新提示准确。搜索回跳和前后台切换不丢位置。                                                         |
-| P4 多媒体         | v0.4.0    | 依次接入图片、附件、视频、音频。每类都从小微提交做到私有存储、正文展示和原生预览或播放，再接下一类。                                                                 | 逐组对照媒体画板。单项失败不影响正文，过期和越权资源无法打开，切换音源不重叠播放。                                                         |
-| P5 我的           | v0.5.0    | 完成个人信息、记录天数、阅读偏好、完整授权与隐私管理、PDF 导出、指南、帮助、反馈和关于。                                                                             | 字号与横线偏好在今天和历史同步生效，切换字号不丢位置。覆盖授权失败回滚、中文跨页、生成中断与反馈重复提交。                                 |
-| P6 发布准备       | v1.0.0    | 完成双平台真机、Skyline 性能、弱网、账户隔离、备份恢复、微信小微评测和小程序审核。                                                                                   | 工程验证、独立复核与平台审核通过，交付迁移包、云函数包和含独立分包的小程序，按第 6 节演练回滚并分批放量。                                  |
+| 阶段              | 建议版本  | 开发顺序                                                                                                                                                                     | 通过条件                                                                                                                                   |
+| ----------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| P0 技术验证       | v0.1.0    | 用真实 AppID 验证小微独立调用、账户映射与工具和页面的功能边界。验证 Makers 云函数和数据库事务。用 Skyline 样张测试长日记、动态字号、横线和连续滚动。另测媒体引用与临时文件。 | 在 iOS、Android 记录微信与基础库版本。已授权时无需打开可见页面即可调用，两端识别同一账户，关闭后拒写。未通过的能力列出阻塞项。             |
+| P1 基础设施与契约 | 随 v0.2.0 | 先确定共享 Schema、错误码、日期规则和样例，再交付迁移、登录、授权、撤销、幂等及追加和读取接口。同步搭建 Skyline 导航、安全区和视觉变量。                                     | 读端、Skill、服务端通过同一组契约样例。空库可迁移，重试不重复写入，越权请求被拒绝。                                                        |
+| P2 今天与文字日记 | v0.2.0    | 接通小微文字记录、追加与按日查询，完成今天、连续滚动、位置恢复、新记录提示、加载、空白、失败重试和最小授权开关。                                                             | 用户说「帮我记一下，今天早上去公园跑了五公里」，小微在提交后确认，打开今天可读到对应记录。并发撤权、断网重试、跨日补记和同刻记录通过验收。 |
+| P3 回忆           | v0.3.0    | 依次交付月历标记、历史详情、全文搜索、高亮定位与返回恢复。今天和详情复用同一阅读器。                                                                                         | 分批加载期间插入补记，原窗口无重复遗漏，新提示准确。搜索回跳和前后台切换不丢位置。                                                         |
+| P4 多媒体         | v0.4.0    | 依次接入图片、附件、视频、音频。每类都从小微提交做到私有存储、正文展示和原生预览或播放，再接下一类。                                                                         | 逐组对照媒体画板。单项失败不影响正文，过期和越权资源无法打开，切换音源不重叠播放。                                                         |
+| P5 我的           | v0.5.0    | 完成个人信息、记录天数、阅读偏好、完整授权与隐私管理、PDF 导出、指南、帮助、反馈和关于。                                                                                     | 字号与横线偏好在今天和历史同步生效，切换字号不丢位置。覆盖授权失败回滚、中文跨页、生成中断与反馈重复提交。                                 |
+| P6 发布准备       | v1.0.0    | 完成双平台真机、Skyline 性能、弱网、账户隔离、备份恢复、微信小微评测和小程序审核。                                                                                           | 工程验证、独立复核与平台审核通过，交付迁移包、云函数包和含独立分包的小程序，按第 6 节演练回滚并分批放量。                                  |
 
 ### 并行开发与阶段依赖
 

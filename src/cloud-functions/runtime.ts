@@ -22,8 +22,7 @@ import type {
 import {
   createSession,
   readAccountSummary,
-  withReader,
-  withWriter,
+  withSession,
   type AuthDeps,
   type IdentityDeps,
 } from './modules/identity/index.js';
@@ -40,7 +39,6 @@ import { systemClock } from './adapters/clock.js';
 import { createTokenCodec, sha256Digest } from './adapters/crypto.js';
 import { createCursorCodec } from './adapters/cursor-codec.js';
 import { createDataApi } from './adapters/data-api.js';
-import { unverifiedConfirmationVerifier, unverifiedProofVerifier } from './adapters/fail-closed.js';
 import { createConsentStore } from './adapters/consent-store.js';
 import { createIdentityStore } from './adapters/identity-store.js';
 import { createJournalStore } from './adapters/journal-store.js';
@@ -107,7 +105,6 @@ export function createP1Runtime(
       appId: config.WECHAT_APP_ID,
       appSecret: config.WECHAT_APP_SECRET,
     }),
-    proofs: unverifiedProofVerifier,
     tokens,
     sessions: identityStore,
     clock: systemClock,
@@ -119,8 +116,6 @@ export function createP1Runtime(
   };
   const consentDeps: ConsentDeps = {
     store: createConsentStore(dataApi),
-    confirmations: unverifiedConfirmationVerifier,
-    digest: sha256Digest,
   };
   const journalDeps: JournalDeps = {
     store: createJournalStore(dataApi),
@@ -134,27 +129,27 @@ export function createP1Runtime(
   return ok({
     createSession: (input) => createSession(identityDeps, input),
     readAccount: (authorization) =>
-      withReader(authDeps, authorization, (principal) =>
+      withSession(authDeps, authorization, (principal) =>
         readAccountSummary(identityDeps, principal),
       ),
     setPermission: (authorization, input) =>
-      withReader(authDeps, authorization, (principal) =>
+      withSession(authDeps, authorization, (principal) =>
         setPermission(consentDeps, principal, input),
       ),
     appendEntry: (authorization, operationKey, input) =>
-      withWriter(authDeps, authorization, (principal) =>
+      withSession(authDeps, authorization, (principal) =>
         appendEntry(journalDeps, principal, operationKey, input),
       ),
     readMonth: (authorization, input) =>
-      withReader(authDeps, authorization, (principal) => readMonth(readingDeps, principal, input)),
+      withSession(authDeps, authorization, (principal) => readMonth(readingDeps, principal, input)),
     readDay: (authorization, input) =>
-      withReader(authDeps, authorization, (principal) => readDay(readingDeps, principal, input)),
+      withSession(authDeps, authorization, (principal) => readDay(readingDeps, principal, input)),
     readDayChanges: (authorization, input) =>
-      withReader(authDeps, authorization, (principal) =>
+      withSession(authDeps, authorization, (principal) =>
         readDayChanges(readingDeps, principal, input),
       ),
     searchEntries: (authorization, input) =>
-      withReader(authDeps, authorization, (principal) =>
+      withSession(authDeps, authorization, (principal) =>
         searchEntries(readingDeps, principal, input),
       ),
   });

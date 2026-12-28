@@ -5,7 +5,6 @@ const accountKey = 'c'.repeat(64);
 const identity = {
   accountKey,
   observedHeaderNames: ['content-type', 'referer'],
-  sourceProof: 'unverified',
 };
 const transaction = { committed: 2, rolledBack: 0, cleanedUp: 2 };
 

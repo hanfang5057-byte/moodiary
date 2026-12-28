@@ -4,7 +4,6 @@ const accountKey = 'd'.repeat(64);
 const identity = {
   accountKey,
   observedHeaderNames: ['content-type', 'referer'],
-  sourceProof: 'unverified',
 };
 const transaction = { committed: 2, rolledBack: 0, cleanedUp: 2 };
 
@@ -127,7 +126,9 @@ it('drives all P0 diagnostic states through wx APIs', async () => {
   await registered.onProbeAccount.call(context);
   expect(context.data.accountStatus).toContain(accountKey);
   expect(context.data.accountStatus).toContain('content-type、referer');
-  expect(context.data.accountStatus).toContain('unverified');
+  expect(context.data.accountStatus).toBe(
+    `accountKey：${accountKey}；请求头：content-type、referer`,
+  );
   await registered.onProbeTransaction.call(context);
   expect(context.data.transactionStatus).toBe('提交 2 条，回滚 0 条，清理 2 条');
 

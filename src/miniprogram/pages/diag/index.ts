@@ -25,7 +25,7 @@ Page({
     try {
       const result = await probeP0Account(this.data.apiBase);
       this.setData({
-        accountStatus: `accountKey：${result.accountKey}；请求头：${result.observedHeaderNames.join('、') || '未观察到'}；来源证明：${result.sourceProof}`,
+        accountStatus: `accountKey：${result.accountKey}；请求头：${result.observedHeaderNames.join('、') || '未观察到'}`,
       });
     } catch (error: unknown) {
       this.setData({ accountStatus: `失败：${String(error)}` });

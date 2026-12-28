@@ -2,6 +2,9 @@ import { defineConfig } from 'vite-plus';
 import restricted from './scripts/restricted-imports.json' with { type: 'json' };
 
 export default defineConfig({
+  define: {
+    LITTLE_DAYS_BUILD_API_BASE: JSON.stringify(process.env.LITTLE_DAYS_API_BASE ?? ''),
+  },
   fmt: {
     ignorePatterns: ['dist/**', 'coverage/**', 'node_modules/**', 'pnpm-lock.yaml', '.agents/**'],
     printWidth: 100,

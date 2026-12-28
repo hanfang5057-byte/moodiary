@@ -1,3 +1,4 @@
+import './zod-config.js';
 import {
   normalizeP0ApiBase,
   p0IdentityResponseSchema,

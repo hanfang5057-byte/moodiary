@@ -1,11 +1,6 @@
-import { z } from 'zod';
+import { permissionResponseSchema } from '../../shared/contracts/identity.js';
 import type { PermissionStore } from '../modules/consent/index.js';
 import { decodeRpc, type DataApi } from './data-api.js';
-
-const permissionSchema = z.strictObject({
-  writeEnabled: z.boolean(),
-  revision: z.number().int().nonnegative(),
-});
 
 export function createConsentStore(api: DataApi): PermissionStore {
   return {
@@ -14,9 +9,8 @@ export function createConsentStore(api: DataApi): PermissionStore {
         p_account_id: input.accountKey,
         p_enabled: input.enabled,
         p_expected_revision: input.expectedRevision,
-        p_confirmation_hash: input.confirmationHash,
       });
-      return decodeRpc(result, permissionSchema);
+      return decodeRpc(result, permissionResponseSchema);
     },
   };
 }

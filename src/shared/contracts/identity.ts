@@ -5,8 +5,6 @@ const opaqueIdSchema = z.string().min(1).max(128);
 
 export const sessionRequestSchema = z.strictObject({
   code: z.string().min(1).max(512),
-  mode: z.enum(['reader', 'writer']),
-  proof: z.string().min(1).max(4096),
 });
 
 export type SessionRequest = z.infer<typeof sessionRequestSchema>;
@@ -38,7 +36,6 @@ export type AccountResponse = z.infer<typeof accountResponseSchema>;
 export const permissionRequestSchema = z.strictObject({
   enabled: z.boolean(),
   expectedRevision: z.number().int().nonnegative(),
-  confirmation: z.string().min(1).max(4096),
 });
 
 export type PermissionRequest = z.infer<typeof permissionRequestSchema>;

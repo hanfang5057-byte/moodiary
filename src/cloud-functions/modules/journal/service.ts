@@ -11,9 +11,6 @@ export async function appendEntry(
   operationKey: string,
   input: AppendEntryRequest,
 ): Promise<Result<AppendEntryResponse, ErrorCode>> {
-  if (principal.scope !== 'writer') {
-    return err('FORBIDDEN');
-  }
   if (!principal.writeEnabled) {
     return err('WRITE_DISABLED');
   }

@@ -24,7 +24,7 @@ it('fails closed when required runtime environment is missing', () => {
 it('builds all P1 use cases from environment configuration', async () => {
   vi.stubGlobal(
     'fetch',
-    vi.fn(() => Promise.reject(new Error('network must not be needed for this assertion'))),
+    vi.fn(() => Promise.reject(new Error('WeChat unavailable'))),
   );
   const runtime = createP1Runtime(env);
   expect(runtime.ok).toBe(true);
@@ -44,8 +44,6 @@ it('builds all P1 use cases from environment configuration', async () => {
   expect(
     await runtime.value.createSession({
       code: 'reader-code',
-      mode: 'writer',
-      proof: 'unverified-proof',
     }),
-  ).toStrictEqual(err('SOURCE_UNVERIFIED'));
+  ).toStrictEqual(err('UNAVAILABLE'));
 });

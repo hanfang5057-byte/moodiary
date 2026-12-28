@@ -31,7 +31,6 @@ const accountSession = {
 };
 const storedSession = {
   ...accountSession,
-  scope: 'reader',
   issuedRevision: 0,
   expiresAtMs: 1798390000000,
 };
@@ -51,7 +50,6 @@ it('creates sessions through the atomic RPC and validates its response', async (
       openid: 'openid-a',
       codeHash: 'code-hash',
       tokenHash: 'token-hash',
-      scope: 'reader',
       expiresAtIso: '2026-12-28T02:00:00.000Z',
     }),
   ).toStrictEqual(ok(accountSession));
@@ -63,7 +61,6 @@ it('creates sessions through the atomic RPC and validates its response', async (
         p_openid: 'openid-a',
         p_code_hash: 'code-hash',
         p_token_hash: 'token-hash',
-        p_scope: 'reader',
         p_expires_at: '2026-12-28T02:00:00.000Z',
       },
     },
@@ -74,7 +71,6 @@ it('creates sessions through the atomic RPC and validates its response', async (
       openid: 'openid-a',
       codeHash: 'code-hash',
       tokenHash: 'token-hash',
-      scope: 'writer',
       expiresAtIso: '2026-12-28T02:00:00.000Z',
     }),
   ).toStrictEqual(err('WRITE_DISABLED'));
@@ -84,7 +80,6 @@ it('creates sessions through the atomic RPC and validates its response', async (
       openid: 'openid-a',
       codeHash: 'code-hash',
       tokenHash: 'token-hash',
-      scope: 'reader',
       expiresAtIso: '2026-12-28T02:00:00.000Z',
     }),
   ).toStrictEqual(err('UNAVAILABLE'));

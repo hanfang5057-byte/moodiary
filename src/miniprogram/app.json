@@ -14,7 +14,7 @@
       "sdkVersionEnd": "15.255.255"
     }
   },
-  "pages": ["pages/index/index", "pages/diag/index"],
+  "pages": ["pages/today/index"],
   "subPackages": [
     {
       "root": "skills",
@@ -25,9 +25,9 @@
   "agent": {
     "skills": [
       {
-        "name": "littleDaysP0Probe",
-        "description": "小满日记 P0 技术探针：读取运行环境、检查用户提供的图片临时文件、比较当前微信账户映射；不读取或写入日记。",
-        "path": "skills/validation"
+        "name": "littleDaysJournal",
+        "description": "小满日记文字记录：把用户明确要记的一件事按发生日期、可空时间和原文追加到小满日记；不读取或修改其他记录。",
+        "path": "skills/journal"
       }
     ]
   },

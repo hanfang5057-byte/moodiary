@@ -92,6 +92,5 @@ export async function onRequestPost(context: IdentityContext): Promise<Response>
   return json({
     accountKey,
     observedHeaderNames,
-    sourceProof: 'unverified',
   });
 }

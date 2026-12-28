@@ -96,7 +96,6 @@ it('maps one WeChat identity to a stable HMAC account key and never leaks the se
   expect(body).toStrictEqual({
     accountKey: expectedKey,
     observedHeaderNames: ['content-type', 'x-alpha', 'x-trace', 'x-zeta'],
-    sourceProof: 'unverified',
   });
   expect(JSON.stringify(body)).not.toContain('session-secret');
   expect(JSON.stringify(body)).not.toContain('openid-a');

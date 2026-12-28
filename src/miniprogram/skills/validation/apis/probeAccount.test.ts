@@ -49,7 +49,6 @@ it('maps the current mini program login code to the diagnostic account fingerpri
         data: {
           accountKey,
           observedHeaderNames: ['referer'],
-          sourceProof: 'unverified',
         },
       });
     },
@@ -62,13 +61,12 @@ it('maps the current mini program login code to the diagnostic account fingerpri
     content: [
       {
         type: 'text',
-        text: `账户指纹：${accountKey}。请与阅读端「技术诊断」页比较。来源证明：unverified。`,
+        text: `账户指纹：${accountKey}。请与阅读端「技术诊断」页比较。`,
       },
     ],
     structuredContent: {
       accountKey,
       observedHeaderNames: ['referer'],
-      sourceProof: 'unverified',
     },
   });
 });
@@ -113,7 +111,7 @@ it('rejects a non-200 or malformed diagnostic response', async () => {
     (options) =>
       options.success({
         statusCode: 200,
-        data: { accountKey: 'not-a-fingerprint', sourceProof: 'unverified' },
+        data: { accountKey: 'not-a-fingerprint' },
       }),
   );
   expect(await probeAccount({ apiBase: 'https://example.test' })).toStrictEqual({

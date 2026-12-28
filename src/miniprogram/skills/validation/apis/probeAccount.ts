@@ -1,9 +1,10 @@
+import '../../../zod-config.js';
 import {
   normalizeP0ApiBase,
   p0IdentityResponseSchema,
   type P0IdentityResponse,
 } from '../../../../shared/p0.js';
-import { textContent, type ToolResult } from './result.js';
+import { textContent, type ToolResult } from '../../_shared/tool-result.js';
 
 interface P0RequestResult {
   readonly statusCode: number;
@@ -70,15 +71,10 @@ export async function probeAccount(input: { readonly apiBase?: string }): Promis
     const identity: P0IdentityResponse = parsed.data;
     return {
       isError: false,
-      content: [
-        textContent(
-          `账户指纹：${identity.accountKey}。请与阅读端「技术诊断」页比较。来源证明：${identity.sourceProof}。`,
-        ),
-      ],
+      content: [textContent(`账户指纹：${identity.accountKey}。请与阅读端「技术诊断」页比较。`)],
       structuredContent: {
         accountKey: identity.accountKey,
         observedHeaderNames: identity.observedHeaderNames,
-        sourceProof: identity.sourceProof,
       },
     };
   } catch (error: unknown) {
