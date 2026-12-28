@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { AppendEntryRequest } from '../../../../shared/contracts/journal.js';
 import { err, ok, type Result } from '../../../../shared/result.js';
 
-const STORAGE_KEY = 'little-days.append.pending-operations';
+const storageKey = (account: string) => 'little-days.append.pending-operations.' + account;
 const MAX_PENDING_OPERATIONS = 50;
 
 const pendingOperationSchema = z.strictObject({
@@ -40,9 +40,9 @@ export function appendFingerprint(input: AppendEntryRequest): string {
   return `${fnv1a(value, 2_166_136_261)}${fnv1a(value, 2_654_435_761)}`;
 }
 
-function readPending(): Result<readonly PendingOperation[], 'UNAVAILABLE'> {
+function readPending(account: string): Result<readonly PendingOperation[], 'UNAVAILABLE'> {
   try {
-    const stored: unknown = wx.getStorageSync(STORAGE_KEY);
+    const stored: unknown = wx.getStorageSync(storageKey(account));
     if (stored === '' || stored === undefined) {
       return ok([]);
     }
@@ -53,9 +53,12 @@ function readPending(): Result<readonly PendingOperation[], 'UNAVAILABLE'> {
   }
 }
 
-function writePending(operations: readonly PendingOperation[]): Result<void, 'UNAVAILABLE'> {
+function writePending(
+  account: string,
+  operations: readonly PendingOperation[],
+): Result<void, 'UNAVAILABLE'> {
   try {
-    wx.setStorageSync(STORAGE_KEY, operations);
+    wx.setStorageSync(storageKey(account), operations);
     return ok(undefined);
   } catch {
     return err('UNAVAILABLE');
@@ -82,43 +85,45 @@ function randomOperationKey(): Promise<Result<string, 'UNAVAILABLE'>> {
   });
 }
 
+type OperationFailure =
+  | 'UNAVAILABLE'
+  | 'PENDING_LIMIT'
+  | 'NO_MATCH'
+  | { readonly candidate: string | null };
+
 export function getOperationKey(
+  account: string,
   input: AppendEntryRequest,
-): Promise<Result<string, 'UNAVAILABLE' | 'PENDING_LIMIT'>> {
+  operation?: string,
+): Promise<Result<string, OperationFailure>> {
   return serialize(async () => {
-    const stored = readPending();
-    if (!stored.ok) {
-      return err('UNAVAILABLE');
-    }
+    const stored = readPending(account);
+    if (!stored.ok) return stored;
     const fingerprint = appendFingerprint(input);
-    const existing = stored.value.find((operation) => operation.fingerprint === fingerprint);
-    if (existing !== undefined) {
-      return ok(existing.key);
+    const matches = stored.value.filter((item) => item.fingerprint === fingerprint);
+    // Only an explicit retry may reuse a key. Never generate a replacement for a lost key.
+    if (operation !== undefined && operation !== 'new') {
+      return matches.some((item) => item.key === operation) ? ok(operation) : err('NO_MATCH');
     }
-    if (stored.value.length >= MAX_PENDING_OPERATIONS) {
-      return err('PENDING_LIMIT');
+    const [single] = matches;
+    if (operation === undefined && single !== undefined) {
+      return err({ candidate: matches.length === 1 ? single.key : null });
     }
+    if (stored.value.length >= MAX_PENDING_OPERATIONS) return err('PENDING_LIMIT');
     const generated = await randomOperationKey();
-    if (!generated.ok) {
-      return err('UNAVAILABLE');
-    }
-    const written = writePending([...stored.value, { fingerprint, key: generated.value }]);
-    return written.ok ? ok(generated.value) : err('UNAVAILABLE');
+    if (!generated.ok) return generated;
+    const written = writePending(account, [...stored.value, { fingerprint, key: generated.value }]);
+    return written.ok ? generated : written;
   });
 }
 
-export function releaseOperationKey(input: AppendEntryRequest): Promise<void> {
+export function releaseOperationKey(account: string, key: string): Promise<void> {
   return serialize(() => {
-    const stored = readPending();
-    if (!stored.ok) {
-      return;
-    }
-    const fingerprint = appendFingerprint(input);
-    const remaining = stored.value.filter((operation) => operation.fingerprint !== fingerprint);
-    try {
-      wx.setStorageSync(STORAGE_KEY, remaining);
-    } catch {
-      // 释放失败只可能让相同内容再次重放原回执，不会重复写入。
-    }
+    const stored = readPending(account);
+    if (stored.ok)
+      writePending(
+        account,
+        stored.value.filter((item) => item.key !== key),
+      );
   });
 }

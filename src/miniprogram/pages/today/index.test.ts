@@ -435,6 +435,7 @@ it('reads today, restores targets, polls new records and switches permission', a
     pendingPermission.value = options;
   };
   const firstSwitch = page.onPermissionChange.call(context, { detail: { value: true } });
+  expect(context.data.view.switching).toBe(true);
   await flush();
   expect(pendingPermission.value).not.toBeNull();
   await page.onPermissionChange.call(context, { detail: { value: true } });
@@ -544,7 +545,10 @@ it('reads today, restores targets, polls new records and switches permission', a
   const beforeFailedPoll = requests.length;
   poll();
   await flush();
-  expect(requests.length).toBe(beforeFailedPoll + 1);
+  expect(requests.slice(beforeFailedPoll).map((r) => new URL(r.url).pathname)).toStrictEqual([
+    '/api/v1/account',
+    '/api/v1/days/changes',
+  ]);
   changesThrows = false;
   changesReply = (options) =>
     options.success({
@@ -556,6 +560,18 @@ it('reads today, restores targets, polls new records and switches permission', a
     view: { top: 100, scrollTop: 0 },
     entries: [{ id: 'e2', top: 120, bottom: 220 }],
   };
+  accountReply = (options) =>
+    options.success({
+      statusCode: 200,
+      data: { ...accountResponse, revision: 8, writeEnabled: false },
+    });
+  poll();
+  await flush();
+  expect(context.data.view).toMatchObject({
+    revision: 8,
+    writeEnabled: false,
+    permissionMessage: '',
+  });
   const pollAfterHide = poll;
   await page.onHide.call(context);
   expect(intervalCleared).toBeGreaterThan(1);

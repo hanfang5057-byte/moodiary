@@ -706,3 +706,80 @@ it('does not let an older permission response override a newer account revision'
     switching: false,
   });
 });
+
+it.each([true, false])(
+  'reconciles a committed switch to %s after losing the response',
+  async (enabled) => {
+    const { state, controller } = create();
+    state.account = () => Promise.resolve(ok({ ...account, writeEnabled: !enabled }));
+    await controller.start(session);
+    state.permission = () => Promise.resolve(fail('UNAVAILABLE'));
+    state.account = () => Promise.resolve(ok({ ...account, writeEnabled: enabled, revision: 3 }));
+    expect(await controller.setPermission(enabled)).toMatchObject({
+      switching: false,
+      writeEnabled: enabled,
+      revision: 3,
+      permissionUnknown: false,
+    });
+  },
+);
+
+it('blocks another change until an uncertain permission is reconciled', async () => {
+  const { state, controller } = create();
+  await controller.start(session);
+  state.permission = () => Promise.resolve(fail('UNAVAILABLE'));
+  state.account = () => Promise.resolve(fail('UNAVAILABLE'));
+  expect(await controller.setPermission(false)).toMatchObject({
+    permissionUnknown: true,
+    switching: false,
+  });
+  await controller.setPermission(true);
+  expect(state.permissionRequests).toHaveLength(1);
+  state.account = () => Promise.resolve(ok({ ...account, revision: 3, writeEnabled: false }));
+  expect(await controller.onForeground()).toMatchObject({
+    permissionUnknown: false,
+    writeEnabled: false,
+    revision: 3,
+  });
+});
+
+it('ignores a stale conflict read arriving after a newer foreground revision', async () => {
+  const { controller, state } = create();
+  await controller.start(session);
+  const gate = deferred<ApiResult<AccountResponse>>();
+  state.permission = () => Promise.resolve(fail('REVISION_CONFLICT'));
+  state.account = () => gate.promise;
+  const pending = controller.setPermission(true);
+  await Promise.resolve();
+  state.account = () => Promise.resolve(ok({ ...account, revision: 4, writeEnabled: false }));
+  await controller.onForeground();
+  gate.resolve(ok(account));
+  expect(await pending).toMatchObject({ revision: 4, writeEnabled: false, switching: false });
+});
+
+it('keeps a switch in flight across a day change and ignores stale refreshes', async () => {
+  const { controller, state } = create();
+  await controller.start(session);
+  const gate = deferred<ApiResult<PermissionResponse>>();
+  state.permission = () => gate.promise;
+  const pending = controller.setPermission(false);
+  state.account = () => Promise.resolve(ok({ ...account, today: '2026-12-29' }));
+  expect(await controller.onForeground()).toMatchObject({ switching: true, day: '2026-12-29' });
+  gate.resolve(ok({ revision: 3, writeEnabled: false }));
+  expect(await pending).toMatchObject({ switching: false, revision: 3, writeEnabled: false });
+  expect(await controller.retry()).toMatchObject({ revision: 3, writeEnabled: false });
+});
+
+it('does not clear an unknown permission with a refresh started before reconciliation', async () => {
+  const { controller, state } = create();
+  await controller.start(session);
+  const gate = deferred<ApiResult<AccountResponse>>();
+  state.permission = () => Promise.resolve(fail('UNAVAILABLE'));
+  const pending = controller.setPermission(false);
+  state.account = () => gate.promise;
+  const refresh = controller.retry();
+  state.account = () => Promise.resolve(fail('UNAVAILABLE'));
+  expect(await pending).toMatchObject({ permissionUnknown: true });
+  gate.resolve(ok(account));
+  expect(await refresh).toMatchObject({ permissionUnknown: true });
+});

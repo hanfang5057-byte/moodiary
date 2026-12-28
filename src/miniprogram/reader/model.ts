@@ -29,6 +29,7 @@ export interface TodayState {
   readonly scrollNonce: number;
   readonly writeEnabled: boolean;
   readonly revision: number;
+  readonly permissionUnknown: boolean;
   readonly switching: boolean;
   readonly permissionMessage: string;
   readonly authExpired: boolean;
@@ -54,6 +55,7 @@ export function initialTodayState(): TodayState {
     scrollNonce: 0,
     writeEnabled: false,
     revision: 0,
+    permissionUnknown: false,
     switching: false,
     permissionMessage: '',
     authExpired: false,
@@ -111,8 +113,6 @@ export function loadingState(state: TodayState, day: string): TodayState {
     pendingFirstId: null,
     refreshing: false,
     scrollTarget: null,
-    switching: false,
-    permissionMessage: '',
     authExpired: false,
   };
 }
@@ -244,6 +244,9 @@ export function beginRefresh(state: TodayState): TodayState {
 export function applyAccount(state: TodayState, account: AccountResponse): TodayState {
   return {
     ...state,
+    permissionUnknown: false,
+    permissionMessage:
+      state.permissionUnknown || account.revision > state.revision ? '' : state.permissionMessage,
     writeEnabled: account.writeEnabled,
     revision: account.revision,
   };

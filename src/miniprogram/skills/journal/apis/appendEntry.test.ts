@@ -177,7 +177,7 @@ it('submits once with the shared request body and reuses the key for a retry', a
   appendReply = (options) => {
     options.success({ statusCode: 201, data: appendResponse });
   };
-  const saved = await appendEntry(validInput);
+  const saved = await appendEntry({ ...validInput, operation: firstKey });
   const secondAppend = requests.at(-1);
   expect(secondAppend?.header['Idempotency-Key']).toBe(firstKey);
   expect(saved).toStrictEqual({
@@ -282,7 +282,7 @@ it('reports session and local operation-key failures without appending', async (
 
 it('refuses a new operation when unresolved pending keys reach capacity', async () => {
   storage.set(
-    'little-days.append.pending-operations',
+    'little-days.append.pending-operations.' + sessionResponse.accountKey,
     Array.from({ length: 50 }, (_, index) => ({
       fingerprint: index.toString(16).padStart(16, '0'),
       key: `op_${index}`,
@@ -295,4 +295,58 @@ it('refuses a new operation when unresolved pending keys reach capacity', async 
   });
   expect(result.content[0]?.text).toContain('待确认的操作过多');
   expect(requests.some((request) => request.url.endsWith('/api/v1/entries/append'))).toBe(false);
+});
+
+it('retains exact pending identity across lost receipts, account changes and revocation', async () => {
+  appendReply = (o) => o.fail({ errMsg: 'timeout' });
+  const first = await appendEntry(validInput);
+  const key = requests.at(-1)?.header['Idempotency-Key'];
+  expect(first.structuredContent.retryKey).toBe(key);
+  sessionReply = (o) =>
+    o.success({ statusCode: 200, data: { ...sessionResponse, accountKey: 'B' } });
+  appendReply = (o) => o.success({ statusCode: 201, data: appendResponse });
+  await appendEntry(validInput);
+  expect(requests.at(-1)?.header['Idempotency-Key']).not.toBe(key);
+  expect((await appendEntry({ ...validInput, operation: key })).isError).toBe(true);
+  expect(requests.at(-1)?.url).toContain('/session');
+  sessionReply = (o) => o.success({ statusCode: 200, data: sessionResponse });
+  const ambiguous = await appendEntry(validInput);
+  expect(ambiguous).toMatchObject({ isError: true, structuredContent: { retryKey: key } });
+  expect(requests.at(-1)?.url).toContain('/session');
+  appendReply = (o) =>
+    o.success({
+      statusCode: 403,
+      data: { error: { code: 'WRITE_DISABLED', retryable: false }, requestId: 'denied' },
+    });
+  const retry = { ...validInput, operation: key };
+  const denied = await appendEntry(retry);
+  expect(denied.content[0]?.text).toContain('尚未确认');
+  expect(denied.structuredContent).toMatchObject({ code: 'WRITE_DISABLED', retryKey: key });
+  appendReply = (o) => o.success({ statusCode: 201, data: appendResponse });
+  expect((await appendEntry(retry)).structuredContent.entryId).toBe(appendResponse.entryId);
+  expect(requests.at(-1)?.header['Idempotency-Key']).toBe(key);
+  expect((await appendEntry(retry)).isError).toBe(true);
+  expect(requests.at(-1)?.url).toContain('/session');
+});
+
+it('assigns different keys to independent concurrent identical entries', async () => {
+  const results = await Promise.all(
+    [1, 2].map(() => appendEntry({ ...validInput, operation: 'new' })),
+  );
+  expect(results.map((r) => r.isError)).toStrictEqual([false, false]);
+  expect(
+    new Set(
+      requests.filter((o) => o.url.endsWith('/append')).map((o) => o.header['Idempotency-Key']),
+    ).size,
+  ).toBe(2);
+});
+
+it('never replaces a retry key when login or storage fails', async () => {
+  const retry = { ...validInput, operation: 'op_' + '01'.repeat(16) };
+  loginFails = true;
+  expect((await appendEntry(retry)).content[0]?.text).toContain('尚未确认');
+  loginFails = false;
+  storageFails = true;
+  expect((await appendEntry(retry)).content[0]?.text).toContain('尚未确认');
+  expect(requests.every((item) => item.url.endsWith('/session'))).toBe(true);
 });

@@ -55,6 +55,7 @@ export class TodayController {
   private session: SessionResponse | null = null;
   private accountKey: string | null = null;
   private epoch = 0;
+  private permissionGeneration = 0;
 
   constructor(deps: TodayDeps) {
     this.deps = deps;
@@ -111,6 +112,7 @@ export class TodayController {
 
   private async loadInitial(session: SessionResponse): Promise<TodayState> {
     const epoch = ++this.epoch;
+    const generation = this.permissionGeneration;
     this.state = loadingState(this.state, session.today);
     const account = await this.deps.api.readAccount();
     if (epoch !== this.epoch) {
@@ -119,7 +121,8 @@ export class TodayController {
     if (!account.ok) {
       return this.failInitial(account.error);
     }
-    this.state = applyAccount(this.state, account.value);
+    if (generation === this.permissionGeneration && account.value.revision >= this.state.revision)
+      this.state = applyAccount(this.state, account.value);
     return this.loadDay(session, account.value.today);
   }
 
@@ -159,6 +162,7 @@ export class TodayController {
     if (session === null) {
       return this.state;
     }
+    const generation = this.permissionGeneration;
     const epoch = this.epoch;
     const account = await this.deps.api.readAccount();
     if (epoch !== this.epoch) {
@@ -170,8 +174,8 @@ export class TodayController {
       }
       return this.failInitial(account.error);
     }
-    if (account.value.revision < this.state.revision) {
-      return this.state;
+    if (generation !== this.permissionGeneration || account.value.revision < this.state.revision) {
+      return this.checkChanges();
     }
     this.state = applyAccount(this.state, account.value);
     if (account.value.today !== this.state.day) {
@@ -275,37 +279,44 @@ export class TodayController {
   }
 
   async setPermission(enabled: boolean): Promise<TodayState> {
-    if (this.session === null || this.state.switching) {
+    if (this.session === null || this.state.switching || this.state.permissionUnknown) {
       return this.state;
     }
-    this.state = this.commit(permissionBegin(this.state));
+    this.permissionGeneration++;
+    this.commit(permissionBegin(this.state));
 
-    const epoch = this.epoch;
+    const session = this.session;
     const result = await this.deps.api.setPermission({
       enabled,
       expectedRevision: this.state.revision,
     });
-    if (epoch !== this.epoch) {
+    if (session !== this.session) {
       return this.state;
     }
     if (!result.ok) {
       if (result.error.code === 'SESSION_EXPIRED') {
         return this.expireSession();
       }
-      if (result.error.code === 'REVISION_CONFLICT') {
+      if (result.error.code === 'REVISION_CONFLICT' || result.error.retryable) {
         const account = await this.deps.api.readAccount();
-        if (epoch !== this.epoch) {
+        this.permissionGeneration++;
+        if (session !== this.session) {
           return this.state;
         }
         if (account.ok) {
+          if (account.value.revision < this.state.revision)
+            return this.commit(permissionFailure(this.state, ''));
           this.state = applyAccount(this.state, account.value);
-          return this.commit(permissionFailure(this.state, '授权状态已变化，已重新读取，请重试。'));
+          return this.commit(permissionFailure(this.state, '授权状态已重新读取。'));
         }
         if (account.error.code === 'SESSION_EXPIRED') {
           return this.expireSession();
         }
         return this.commit(
-          permissionFailure(this.state, '授权状态已变化，但重新读取失败，请稍后重试。'),
+          permissionFailure(
+            { ...this.state, permissionUnknown: true },
+            '授权状态未确认，重新读取失败。',
+          ),
         );
       }
       return this.commit(permissionFailure(this.state, failureMessage(result.error)));

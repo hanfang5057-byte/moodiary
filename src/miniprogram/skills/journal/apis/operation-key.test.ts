@@ -76,14 +76,14 @@ afterAll(() => {
 });
 
 it('reuses a key for the same payload and creates one for different payloads', async () => {
-  const first = await getOperationKey(request);
+  const first = await getOperationKey('A', request);
   expect(first.ok).toBe(true);
   if (!first.ok) {
     return;
   }
   expect(first.value).toMatch(/^op_[0-9a-f]{32}$/);
-  expect(await getOperationKey({ ...request })).toStrictEqual(first);
-  const second = await getOperationKey({ ...request, text: '中午和朋友吃饭。' });
+  expect(await getOperationKey('A', { ...request }, first.value)).toStrictEqual(first);
+  const second = await getOperationKey('A', { ...request, text: '中午和朋友吃饭。' });
   expect(second.ok && second.value !== first.value).toBe(true);
   expect(randomCalls).toBe(2);
   expect(appendFingerprint(request)).toBe(appendFingerprint({ ...request }));
@@ -92,94 +92,110 @@ it('reuses a key for the same payload and creates one for different payloads', a
 
 it('serializes concurrent lookups and keeps a new key when release interleaves', async () => {
   const [left, right] = await Promise.all([
-    getOperationKey(request),
-    getOperationKey({ ...request }),
+    getOperationKey('A', request, 'new'),
+    getOperationKey('A', { ...request }, 'new'),
   ]);
-  expect(left.ok && right.ok && left.value === right.value).toBe(true);
-  expect(randomCalls).toBe(1);
+  expect(left.ok && right.ok && left.value !== right.value).toBe(true);
+  expect(randomCalls).toBe(2);
+  expect(await getOperationKey('A', request)).toStrictEqual({
+    ok: false,
+    error: { candidate: null },
+  });
 
   const otherRequest = { ...request, text: '另一条已经发出的记录。' };
-  const other = await getOperationKey(otherRequest);
+  const other = await getOperationKey('A', otherRequest);
   expect(other.ok).toBe(true);
   holdRandom = true;
-  const pending = getOperationKey({ ...request, text: '并发插入的新记录。' });
+  const pending = getOperationKey('A', { ...request, text: '并发插入的新记录。' });
   await Promise.resolve();
   await Promise.resolve();
   const resume = heldRandomSuccess;
   if (resume === null) {
     throw new Error('random generation was not held');
   }
-  const releasing = releaseOperationKey(otherRequest);
+  const releasing = releaseOperationKey('A', other.ok ? other.value : 'missing');
   resume();
   const inserted = await pending;
   await releasing;
   expect(inserted.ok).toBe(true);
 
-  const repeatedOther = await getOperationKey(otherRequest);
+  const repeatedOther = await getOperationKey('A', otherRequest);
   expect(other.ok && repeatedOther.ok && repeatedOther.value !== other.value).toBe(true);
   const storedOperations: unknown = stored;
-  expect(Array.isArray(storedOperations) ? storedOperations.length : -1).toBe(3);
+  expect(Array.isArray(storedOperations) ? storedOperations.length : -1).toBe(4);
 });
 
 it('retains keys without eviction and refuses new writes at capacity', async () => {
   for (let index = 0; index < 50; index += 1) {
-    const generated = await getOperationKey({ ...request, text: `entry ${index}` });
+    const generated = await getOperationKey('A', { ...request, text: `entry ${index}` });
     expect(generated.ok).toBe(true);
   }
-  const retained = await getOperationKey({ ...request, text: 'entry 0' });
+  const key = 'op_' + '01'.repeat(16);
+  const retained = await getOperationKey('A', { ...request, text: 'entry 0' }, key);
   expect(retained.ok).toBe(true);
   const before = randomCalls;
-  expect(await getOperationKey({ ...request, text: 'entry 0' })).toStrictEqual(retained);
+  expect(await getOperationKey('A', { ...request, text: 'entry 0' }, key)).toStrictEqual(retained);
   expect(randomCalls).toBe(before);
-  expect(await getOperationKey({ ...request, text: 'one too many' })).toStrictEqual({
+  expect(await getOperationKey('A', { ...request, text: 'one too many' })).toStrictEqual({
     ok: false,
     error: 'PENDING_LIMIT',
   });
   const storedOperations: unknown = stored;
   expect(Array.isArray(storedOperations) ? storedOperations.length : -1).toBe(50);
 
+  await releaseOperationKey('A', key);
+  expect((await getOperationKey('A', request)).ok).toBe(true);
   stored = [{ broken: true }];
-  expect(await getOperationKey(request)).toStrictEqual({ ok: false, error: 'UNAVAILABLE' });
+  expect(await getOperationKey('A', request)).toStrictEqual({ ok: false, error: 'UNAVAILABLE' });
   stored = undefined;
-  expect((await getOperationKey(request)).ok).toBe(true);
+  expect((await getOperationKey('A', request)).ok).toBe(true);
 });
 
 it('fails closed when storage or randomness is unavailable', async () => {
   storageReadFails = true;
-  expect(await getOperationKey(request)).toStrictEqual({ ok: false, error: 'UNAVAILABLE' });
+  expect(await getOperationKey('A', request)).toStrictEqual({ ok: false, error: 'UNAVAILABLE' });
   storageReadFails = false;
 
   storageWriteFails = true;
-  expect(await getOperationKey(request)).toStrictEqual({ ok: false, error: 'UNAVAILABLE' });
+  expect(await getOperationKey('A', request)).toStrictEqual({ ok: false, error: 'UNAVAILABLE' });
   storageWriteFails = false;
 
   randomFails = true;
-  expect(await getOperationKey(request)).toStrictEqual({ ok: false, error: 'UNAVAILABLE' });
+  expect(await getOperationKey('A', request)).toStrictEqual({ ok: false, error: 'UNAVAILABLE' });
   randomFails = false;
   randomThrows = true;
-  expect(await getOperationKey(request)).toStrictEqual({ ok: false, error: 'UNAVAILABLE' });
+  expect(await getOperationKey('A', request)).toStrictEqual({ ok: false, error: 'UNAVAILABLE' });
   randomThrows = false;
 });
 
 it('releases only the matching pending operation and tolerates storage failures', async () => {
-  const first = await getOperationKey(request);
-  const other = await getOperationKey({ ...request, text: '另一条记录' });
+  const first = await getOperationKey('A', request);
+  const other = await getOperationKey('A', { ...request, text: '另一条记录' });
   expect(first.ok && other.ok).toBe(true);
-  await releaseOperationKey(request);
+  await releaseOperationKey('A', first.ok ? first.value : 'missing');
   const storedOperations: unknown = stored;
   expect(Array.isArray(storedOperations) ? storedOperations : []).toHaveLength(1);
 
-  const repeated = await getOperationKey(request);
+  const repeated = await getOperationKey('A', request);
   expect(first.ok && repeated.ok && repeated.value !== first.value).toBe(true);
 
+  if (!first.ok || !repeated.ok) throw new Error('missing key');
+  await releaseOperationKey('A', first.value);
+  expect(await getOperationKey('A', request, repeated.value)).toStrictEqual(repeated);
   storageReadFails = true;
-  await expect(releaseOperationKey(request)).resolves.toBeUndefined();
+  await expect(
+    releaseOperationKey('A', first.ok ? first.value : 'missing'),
+  ).resolves.toBeUndefined();
   storageReadFails = false;
   storageWriteFails = true;
-  await expect(releaseOperationKey({ ...request, text: '另一条记录' })).resolves.toBeUndefined();
+  await expect(
+    releaseOperationKey('A', other.ok ? other.value : 'missing'),
+  ).resolves.toBeUndefined();
   storageWriteFails = false;
   stored = [{ broken: true }];
-  await expect(releaseOperationKey(request)).resolves.toBeUndefined();
+  await expect(
+    releaseOperationKey('A', first.ok ? first.value : 'missing'),
+  ).resolves.toBeUndefined();
 });
 
 it('keeps the serialized queue usable after an unexpected task failure', async () => {
@@ -189,6 +205,6 @@ it('keeps the serialized queue usable after an unexpected task failure', async (
       throw new Error('fingerprint boom');
     },
   };
-  await expect(getOperationKey(throwing)).rejects.toThrow('fingerprint boom');
-  expect((await getOperationKey(request)).ok).toBe(true);
+  await expect(getOperationKey('A', throwing)).rejects.toThrow('fingerprint boom');
+  expect((await getOperationKey('A', request)).ok).toBe(true);
 });

@@ -21,7 +21,7 @@
 
     <view wx:elif="{{view.phase === 'empty'}}" class="state">
       <text class="state-title">今天还没有记录</text>
-      <text class="state-message">{{view.writeEnabled ? '试着对小微说「帮我记一下，今天……」。' : '开启下方的「小微代记」，就能在微信里说话记日记。'}}</text>
+      <text wx:if="{{!view.permissionUnknown}}" class="state-message">{{view.writeEnabled ? '试着对小微说「帮我记一下，今天……」。' : '开启下方的「小微代记」，就能在微信里说话记日记。'}}</text>
       <button class="action" bindtap="onRetry">刷新</button>
     </view>
 
@@ -71,7 +71,8 @@
         <text wx:if="{{view.permissionMessage}}" class="permission-message">{{view.permissionMessage}}</text>
         <text wx:elif="{{!view.writeEnabled}}" class="permission-message">允许小微按你的要求追加文字日记</text>
       </view>
-      <switch
+      <button wx:if="{{view.permissionUnknown}}" bindtap="onShow">重新核对</button>
+      <switch wx:else
         checked="{{view.writeEnabled}}"
         disabled="{{view.switching}}"
         color="#446f59"

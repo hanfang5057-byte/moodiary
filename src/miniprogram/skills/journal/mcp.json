@@ -22,9 +22,16 @@
           },
           "resources": {
             "type": "array",
-            "items": { "type": "string" },
+            "items": {
+              "type": "string"
+            },
             "maxItems": 9,
             "description": "有序平台资源引用。当前版本仅支持文字，不传或传空数组；有图片、视频、音频或文件时先询问用户是否只记文字"
+          },
+          "operation": {
+            "type": "string",
+            "pattern": "^(?:new|op_[0-9a-f]{32})$",
+            "description": "首次省略。用户明确要另记一条同文记录时传 new；重试只传原操作的 retryKey，不能自行生成。"
           }
         },
         "required": ["day", "time", "text"],
@@ -33,11 +40,33 @@
       "outputSchema": {
         "type": "object",
         "properties": {
-          "entryId": { "type": "string" },
-          "day": { "type": "string" },
-          "path": { "type": "string" }
+          "entryId": {
+            "type": "string"
+          },
+          "day": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "retryKey": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
         },
-        "required": ["entryId", "day"]
+        "oneOf": [
+          {
+            "required": ["entryId", "day"]
+          },
+          {
+            "required": ["code", "retryable"]
+          }
+        ]
       }
     }
   ]

@@ -207,7 +207,7 @@ function startPolling(page: TodayPageInstance): void {
     const epoch = pageEpoch;
     polling = true;
     source
-      .checkChanges()
+      .onForeground()
       .then(async (state) => {
         await applyRequestResult(page, { controller: source, epoch }, state);
       })
@@ -383,7 +383,9 @@ Page({
       this.setData({ view: { ...state } });
       return;
     }
-    const next = await request.controller.setPermission(event.detail.value);
+    const pending = request.controller.setPermission(event.detail.value);
+    this.setData({ view: request.controller.getState() });
+    const next = await pending;
     await applyRequestResult(this, request, next);
   },
 });

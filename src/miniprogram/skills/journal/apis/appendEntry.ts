@@ -11,6 +11,10 @@ import { parseAppendRequest } from '../contract.js';
 import { getOperationKey, releaseOperationKey } from './operation-key.js';
 
 const appendToolInputSchema = z.strictObject({
+  operation: z
+    .string()
+    .regex(/^(?:new|op_[0-9a-f]{32})$/)
+    .optional(),
   day: daySchema,
   time: timeSchema.nullable(),
   text: z.string(),
@@ -36,12 +40,17 @@ const FAILURE_MESSAGES: Record<ErrorCode, string> = {
   WECHAT_LOGIN_FAILED: '记录未提交：微信登录没有成功，请重新说一次。',
 };
 
-function failure(code: ErrorCode, message: string = FAILURE_MESSAGES[code]): ToolResult {
+function failure(
+  code: ErrorCode,
+  message: string = FAILURE_MESSAGES[code],
+  retryKey?: string | null,
+): ToolResult {
   return {
     isError: true,
     content: [textContent(message)],
     structuredContent: {
       code,
+      ...(retryKey ? { retryKey } : {}),
       retryable: isRetryableError(code),
     },
   };
@@ -72,28 +81,54 @@ export async function appendEntry(input: unknown = {}): Promise<ToolResult> {
     return failure('UNAVAILABLE', '记录未提交：小满日记服务地址尚未配置，当前无法记录。');
   }
   const api = createApiClient({ baseUrl: SERVICE_API_BASE });
+  const { operation: intent } = parsedInput.data;
+  const retry = intent !== undefined && intent !== 'new';
   const session = await openSession(api);
   if (!session.ok) {
-    return failure(session.error.code);
+    return retry
+      ? failure(session.error.code, '登录失败，原记录结果尚未确认，请保留原操作键。', intent)
+      : failure(session.error.code);
   }
-  const operation = await getOperationKey(parsed.value);
+  const account = session.value.accountKey;
+  const operation = await getOperationKey(account, parsed.value, intent);
   if (!operation.ok) {
+    if (typeof operation.error === 'object') {
+      return failure(
+        'KEY_CONFLICT',
+        '有同文记录尚未确认。请先问用户是另记一条还是重试原记录，无法确定原操作时停止。',
+        operation.error.candidate,
+      );
+    }
+    if (operation.error === 'NO_MATCH')
+      return failure(
+        'KEY_CONFLICT',
+        '当前账户没有匹配的待确认操作。原结果尚未确认，请核对，不能换键重发。',
+      );
+    if (retry) return failure('UNAVAILABLE', '无法读取待确认操作，原结果尚未确认。', intent);
     return failure(
       'UNAVAILABLE',
       operation.error === 'PENDING_LIMIT'
-        ? '记录未提交：本机待确认的操作过多，请先打开小满日记「今天」核对并处理未确认的记录，再尝试新记录。'
+        ? '记录未提交：本机待确认的操作过多，请用原操作键和原内容重试待确认的记录，取得回执后再提交新记录。'
         : '记录未提交：本机无法保存幂等操作键，请稍后重试，未向服务端发送记录。',
     );
   }
   api.setToken(session.value.token);
   const appended = await api.appendEntry(parsed.value, operation.value);
   if (!appended.ok) {
-    if (!appended.error.retryable) {
-      await releaseOperationKey(parsed.value);
+    if (retry || appended.error.retryable) {
+      return failure(
+        appended.error.code,
+        '原记录结果尚未确认。' +
+          (appended.error.code === 'WRITE_DISABLED'
+            ? '代记已关闭，请勿自动重试。'
+            : '请保留原操作键和原内容，勿换键重发。'),
+        operation.value,
+      );
     }
+    await releaseOperationKey(account, operation.value);
     return failure(appended.error.code);
   }
-  await releaseOperationKey(parsed.value);
+  await releaseOperationKey(account, operation.value);
   const structuredContent: Record<string, unknown> = {
     entryId: appended.value.entryId,
     day: appended.value.day,
