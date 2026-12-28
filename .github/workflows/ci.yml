@@ -37,3 +37,13 @@ jobs:
 
       - name: Verify engineering guardrails
         run: vp run verify:guardrails
+
+      - name: Check Makers Git output and static boundary
+        run: |
+          npm run build:makers
+          touch cloud-functions/api/stale.js
+          npm run build:makers
+          diff -r dist/makers/cloud-functions/api cloud-functions/api
+          test -f cloud-functions/api/v1/session.js
+          test ! -e dist/miniprogram
+          test "$(find dist/makers/public -type f)" = dist/makers/public/robots.txt

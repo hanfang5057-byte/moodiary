@@ -1,4 +1,13 @@
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { Rolldown } from 'vite-plus/pack';
 
@@ -23,15 +32,22 @@ const clientAssets = new Set([
   '.woff2',
 ]);
 rmSync('dist', { recursive: true, force: true });
-mkdirSync('dist/db/migrations', { recursive: true });
+const makers = 'dist/makers';
+mkdirSync(join(makers, 'src/db/migrations'), { recursive: true });
+const gitBuild = process.argv.includes('--makers');
 
 // Bundle entries independently so independent WeChat packages never need a main-package chunk.
 for (const directory of ['miniprogram', 'cloud-functions/api', 'db/migrations']) {
   const root = join('src', directory);
   const client = directory === 'miniprogram';
+  if (client && gitBuild) continue;
   for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
     const input = join(root, file);
-    const output = join('dist', directory, file);
+    const output = join(
+      client ? 'dist' : makers,
+      directory === 'db/migrations' ? root : directory,
+      file,
+    );
     if (file.endsWith('.test.ts') || file.endsWith('.d.ts') || file === 'tsconfig.json') continue;
     if (file.endsWith('.ts') && directory !== 'db/migrations') {
       await Rolldown.build({
@@ -55,14 +71,27 @@ for (const directory of ['miniprogram', 'cloud-functions/api', 'db/migrations'])
   }
 }
 
-for (const file of readdirSync('dist/miniprogram', { recursive: true, encoding: 'utf8' })) {
-  if (!file.endsWith('.js')) continue;
-  const path = join('dist/miniprogram', file);
-  const code = readFileSync(path, 'utf8');
-  const replaced = code.replaceAll('LITTLE_DAYS_BUILD_API_BASE', () => apiBaseLiteral);
-  if (replaced !== code) {
-    writeFileSync(path, replaced);
+if (gitBuild) {
+  // Makers discovers functions at the Git project root. Only public/ is served statically.
+  const functions = 'cloud-functions';
+  const marker = join(functions, '.little-days-generated');
+  if (existsSync(functions) && !existsSync(marker)) {
+    throw new Error('拒绝覆盖非构建生成的 cloud-functions 目录');
+  }
+  rmSync(functions, { recursive: true, force: true });
+  cpSync(join(makers, functions), functions, { recursive: true });
+  writeFileSync(marker, '');
+  mkdirSync(join(makers, 'public'), { recursive: true });
+  writeFileSync(join(makers, 'public/robots.txt'), 'User-agent: *\nDisallow: /\n');
+} else {
+  for (const file of readdirSync('dist/miniprogram', { recursive: true, encoding: 'utf8' })) {
+    if (!file.endsWith('.js')) continue;
+    const path = join('dist/miniprogram', file);
+    const code = readFileSync(path, 'utf8');
+    const replaced = code.replaceAll('LITTLE_DAYS_BUILD_API_BASE', () => apiBaseLiteral);
+    if (replaced !== code) {
+      writeFileSync(path, replaced);
+    }
   }
 }
-
-copyFileSync('edgeone.json', 'dist/edgeone.json');
+copyFileSync('edgeone.json', join(makers, 'edgeone.json'));

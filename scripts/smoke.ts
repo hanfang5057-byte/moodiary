@@ -115,14 +115,15 @@ runInNewContext(
   { timeout: 1000 },
 );
 assert.equal(componentRegistrations, 1);
+assert.deepEqual(readdirSync('dist/makers').toSorted(), ['cloud-functions', 'edgeone.json', 'src']);
 const edgeoneConfig = z
   .object({
     integrations: z.object({
-      postgres: z.object({ migrations: z.literal('db/migrations') }),
+      postgres: z.object({ migrations: z.literal('src/db/migrations') }),
     }),
   })
-  .parse(json('dist/edgeone.json'));
-assert.equal(edgeoneConfig.integrations.postgres.migrations, 'db/migrations');
+  .parse(json('dist/makers/edgeone.json'));
+assert.equal(edgeoneConfig.integrations.postgres.migrations, 'src/db/migrations');
 const expectedSkills = [
   {
     path: 'skills/validation',
@@ -171,8 +172,8 @@ for (const expected of expectedSkills) {
   assert.deepEqual(createdSkillPaths, [expected.path]);
   assert.deepEqual(registeredSkillNames, expected.apis);
 }
-assert.ok(existsSync('dist/cloud-functions/api/p0/identity.js'));
-assert.ok(existsSync('dist/cloud-functions/api/p0/transaction.js'));
+assert.ok(existsSync('dist/makers/cloud-functions/api/p0/identity.js'));
+assert.ok(existsSync('dist/makers/cloud-functions/api/p0/transaction.js'));
 for (const route of [
   'v1/session.js',
   'v1/account.js',
@@ -183,9 +184,9 @@ for (const route of [
   'v1/days/changes.js',
   'v1/search.js',
 ]) {
-  assert.ok(existsSync(join('dist/cloud-functions/api', route)), route);
+  assert.ok(existsSync(join('dist/makers/cloud-functions/api', route)), route);
 }
-const url = new URL('../dist/cloud-functions/api/health.js', import.meta.url);
+const url = new URL('../dist/makers/cloud-functions/api/health.js', import.meta.url);
 const health = z
   .object({ onRequestGet: z.function({ input: [], output: z.instanceof(Response) }) })
   .parse(await import(url.href));
@@ -200,7 +201,7 @@ for (const file of readdirSync('src/miniprogram', { recursive: true, encoding: '
 for (const file of readdirSync('src/db/migrations', { recursive: true, encoding: 'utf8' })) {
   if (file.endsWith('.sql'))
     assert.deepEqual(
-      readFileSync(join('dist/db/migrations', file)),
+      readFileSync(join('dist/makers/src/db/migrations', file)),
       readFileSync(join('src/db/migrations', file)),
     );
 }

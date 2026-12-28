@@ -20,21 +20,21 @@ vp run test:mutation
 单独执行 `vp run build` 会清理并重建 `dist/`，不会执行迁移、上传或部署。今天页与 `append_entry` 工具需要构建期注入服务地址：
 
 ```bash
-LITTLE_DAYS_API_BASE=https://your-makers.example vp run build
+LITTLE_DAYS_API_BASE=https://moodiary.hakov.cn vp run build
 ```
 
 构建时只注入 HTTPS 服务地址。未配置时，页面和工具会提示服务不可用。用微信开发者工具导入仓库根目录，当前配置为测试 AppID。修改源码后重新构建。不要在包内放置服务密钥或会话令牌。
 
 ## 目录与交付
 
-| 源码                   | 产物                    | 约定                                                                                                                  |
-| ---------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `src/miniprogram/`     | `dist/miniprogram/`     | 微信入口、页面和独立 Skill 分包。各 TypeScript 文件独立打包，静态资源按构建脚本中的清单复制。                         |
-| `src/cloud-functions/` | `dist/cloud-functions/` | 仅 `api/` 中的生产 TypeScript 文件作为路由入口。业务模块放在同级 `modules/`，外部适配器放在 `adapters/`，按入口打包。 |
-| `src/shared/`          | 随引用方打包            | 两端共享的纯逻辑与契约，不访问平台 API。                                                                              |
-| `src/db/migrations/`   | `dist/db/migrations/`   | SQL 原样复制，单独交给迁移工具。                                                                                      |
+| 源码                   | 产物                             | 约定                                                                                                                  |
+| ---------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `src/miniprogram/`     | `dist/miniprogram/`              | 微信入口、页面和独立 Skill 分包。各 TypeScript 文件独立打包，静态资源按构建脚本中的清单复制。                         |
+| `src/cloud-functions/` | `dist/makers/cloud-functions/`   | 仅 `api/` 中的生产 TypeScript 文件作为路由入口。业务模块放在同级 `modules/`，外部适配器放在 `adapters/`，按入口打包。 |
+| `src/shared/`          | 随引用方打包                     | 两端共享的纯逻辑与契约，不访问平台 API。                                                                              |
+| `src/db/migrations/`   | `dist/makers/src/db/migrations/` | SQL 原样复制，单独交给迁移工具。                                                                                      |
 
-不要把整个 `dist/` 作为静态站点发布。云函数、迁移和小程序分别交付。当前冒烟验证在本地执行生成的入口，不能代替微信真机或 Makers 平台验收。
+Makers 关联 GitHub 的 `main`，根目录为仓库根，构建命令 `npm run build:makers`，静态输出只选 `dist/makers/public`。Git 构建不生成小程序，在工作目录根部生成 `cloud-functions/` 供平台识别。不要把整个 `dist/` 作为静态站点发布。云函数、迁移和小程序分别交付。当前冒烟验证在本地执行生成的入口，不能代替微信真机或 Makers 平台验收。
 
 ## P0 技术验证件（默认不注册）
 
@@ -50,8 +50,8 @@ LITTLE_DAYS_API_BASE=https://your-makers.example vp run build
 
 - 共享契约：`src/shared/contracts/` 定义会话、账户、授权、追加、日历、按日读取、变化与搜索的 Zod Schema；`src/shared/errors.ts` 维护错误码、HTTP 状态与重试策略；`src/shared/datetime.ts` 维护日期、时间、版本与阅读/搜索排序规则；`src/shared/fixtures/p1.json` 是三端共用的成功与失败样例。
 - 云端接口：`/api/v1/session`、`GET /api/v1/account`、`/api/v1/permission`、`/api/v1/entries/append`、`/api/v1/days/month`、`/api/v1/days/read`、`/api/v1/days/changes`、`/api/v1/search`。入口只做装配、鉴权、校验与响应映射；业务规则位于 `src/cloud-functions/modules/`，数据库与微信适配器位于 `src/cloud-functions/adapters/`。
-- 数据库按顺序执行 `src/db/migrations/`。原 P1 环境已部署至 `0002`。新版 `0003_user_sessions.sql` 只执行一次，废弃旧会话并移除原授权确认消费表，不删除账户和日记。RPC 参数有变化，切换时暂停旧服务，在同一事务中应用迁移并配套更新云函数和客户端。
-- 线上部署记录见 [P1 验证](docs/p1-verification.md)。本次未更新远端。服务端需要 `WECHAT_APP_ID`、`WECHAT_APP_SECRET`、`MY_PG_URL`、`MY_PG_SECRET_KEY` 和 `P1_CURSOR_SECRET`。
+- 数据库按顺序执行 `src/db/migrations/`。0003 仅使早期带角色的令牌失效。保留可空的旧列供 0002 重放，当前会话无角色，重复部署保留账户、日记和当前会话。首次升级需核对数据库和函数版本。
+- 服务端配置 `WECHAT_APP_ID`、`WECHAT_APP_SECRET`、`MY_PG_URL`、`MY_PG_SECRET_KEY` 和 `P1_CURSOR_SECRET`，不提交到 Git。
 - 读端基础：`src/miniprogram/theme.ts` 提供视觉变量与四档字号，`src/miniprogram/layout.ts` 计算状态栏、胶囊避让、底部安全区和内容高度，`src/miniprogram/components/page-shell/` 是 Skyline 导航外壳，已用于技术诊断页；`src/miniprogram/api-client.ts` 用共享 Schema 解析 P1 响应与错误。
 - Skill 契约：`src/miniprogram/skills/journal/contract.ts` 使用共享 Schema 校验追加请求并映射服务端失败；P2 已在该目录注册 `append_entry`，见下节。
 

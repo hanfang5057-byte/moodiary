@@ -13,6 +13,7 @@
     "check:directives": "node scripts/check-ignore-directives.ts",
     "test": "vp test",
     "build": "node scripts/build.ts",
+    "build:makers": "node scripts/build.ts --makers",
     "test:coverage": "vp test --coverage",
     "test:mutation": "stryker run",
     "smoke": "node scripts/smoke.ts",

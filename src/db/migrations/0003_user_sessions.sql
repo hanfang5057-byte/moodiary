@@ -1,11 +1,13 @@
 -- Invalidate legacy scoped tokens before changing their authority. Keep accounts and entries.
-DROP FUNCTION public.p1_session_create(text,text,text,text,text,timestamptz);
-DROP FUNCTION public.p1_permission_set(uuid,boolean,integer,text);
-DROP FUNCTION public.p1_helper_session_insert(text,uuid,text,integer,timestamptz);
-DROP FUNCTION public.p1_helper_confirmation_insert(text,uuid);
-DROP TABLE public.permission_confirmation_uses;
-DELETE FROM public.sessions;
-ALTER TABLE public.sessions DROP COLUMN scope;
+DROP FUNCTION IF EXISTS public.p1_session_create(text,text,text,text,text,timestamptz);
+DROP FUNCTION IF EXISTS public.p1_permission_set(uuid,boolean,integer,text);
+DROP FUNCTION IF EXISTS public.p1_helper_session_insert(text,uuid,text,integer,timestamptz);
+DROP FUNCTION IF EXISTS public.p1_helper_confirmation_insert(text,uuid);
+DROP TABLE IF EXISTS public.permission_confirmation_uses;
+-- Makers can replay 0002, whose legacy SQL helper references this column.
+-- New sessions omit it. Never invalidate them when deploying again.
+ALTER TABLE public.sessions ALTER COLUMN scope DROP NOT NULL;
+DELETE FROM public.sessions WHERE scope IS NOT NULL;
 
 CREATE OR REPLACE FUNCTION public.p1_helper_session_insert(
   p_token_hash text,
