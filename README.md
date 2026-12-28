@@ -1,6 +1,6 @@
 # 小满日记 · Little Days
 
-小满日记的目标是让用户通过微信小微记录生活，在小程序中回看由个人 Agent 整理的流水账日记。当前在 P0 本地验证件基础上完成了 P1 基础设施与契约：共享 Schema、错误码、日期与排序规则及跨端样例，P1 数据库迁移，账户会话、授权撤销、幂等追加与按月/日/搜索读取接口，以及 Skyline 导航外壳、安全区和视觉变量。真实 AppID、真机、Makers 部署与平台可验证的调用来源、阅读授权和一次性确认仍未验收，相关适配器保持 fail-closed，生产写入继续关闭。
+小满日记的目标是让用户通过微信小微记录生活，在小程序中回看由个人 Agent 整理的流水账日记。当前在 P0 本地验证件基础上完成了 P1 基础设施与契约：共享 Schema、错误码、日期与排序规则及跨端样例，P1 数据库迁移，账户会话、授权撤销、幂等追加与按月/日/搜索读取接口，以及 Skyline 导航外壳、安全区和视觉变量；数据库迁移与云函数已部署到 EdgeOne Makers。真实 AppID、真机与平台可验证的调用来源、阅读授权和一次性确认仍未验收，相关适配器保持 fail-closed，生产写入继续关闭。
 
 [项目仓库](https://github.com/hanfang5057-byte/moodiary) · 母版基线：[demo-project@v1.3.0](https://github.com/hanfang5057-byte/demo-project/tree/547554786a288c6d191aa85e16ca0857104d94d4)。
 
@@ -45,6 +45,7 @@ vp run test:mutation
 - 共享契约：`src/shared/contracts/` 定义会话、账户、授权、追加、日历、按日读取、变化与搜索的 Zod Schema；`src/shared/errors.ts` 维护错误码、HTTP 状态与重试策略；`src/shared/datetime.ts` 维护日期、时间、版本与阅读/搜索排序规则；`src/shared/fixtures/p1.json` 是三端共用的成功与失败样例。
 - 云端接口：`/api/v1/session`、`GET /api/v1/account`、`/api/v1/permission`、`/api/v1/entries/append`、`/api/v1/days/month`、`/api/v1/days/read`、`/api/v1/days/changes`、`/api/v1/search`。入口只做装配、鉴权、校验与响应映射；业务规则位于 `src/cloud-functions/modules/`，数据库与微信适配器位于 `src/cloud-functions/adapters/`。
 - 数据库：`src/db/migrations/0002_p1_core.sql` 创建账户、会话、登录码消费、授权确认消费、日记、媒体与回执表，并通过 `SECURITY DEFINER` 函数提供登录会话、授权切换、幂等追加及读取查询。公开角色与 `service_role` 均不能直接读取个人表，只能执行受控函数。迁移已在 EdgeOne Makers PostgreSQL 的 `little_days` 数据库（ap-guangzhou）通过 `makers db sql` 应用并重复应用验证，SQL 事务、幂等、媒体归属、读取游标与跨账户隔离均已在该真实数据库上验证。
+- 部署：EdgeOne Makers 项目 `little-days` 已创建，数据库 `little_days` 以别名 `MY_PG` 绑定到该项目，`dist/` 中的云函数与 `edgeone.json` 迁移配置已部署并验证线上路由。仅部署了云函数，没有静态首页。`WECHAT_APP_SECRET` 当前是显式占位值，接入真实微信登录前必须替换；`P1_CURSOR_SECRET` 已写入项目环境变量。
 - 读端基础：`src/miniprogram/theme.ts` 提供视觉变量与四档字号，`src/miniprogram/layout.ts` 计算状态栏、胶囊避让、底部安全区和内容高度，`src/miniprogram/components/page-shell/` 是 Skyline 导航外壳，已用于技术诊断页；`src/miniprogram/api-client.ts` 用共享 Schema 解析 P1 响应与错误。
 - Skill 契约：`src/miniprogram/skills/journal/contract.ts` 使用共享 Schema 校验追加请求并映射服务端失败，暂未注册为可调用工具；真实写入接通属于 P2。
 

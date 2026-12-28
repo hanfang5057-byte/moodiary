@@ -49,3 +49,5 @@ for (const directory of ['miniprogram', 'cloud-functions/api', 'db/migrations'])
     }
   }
 }
+
+copyFileSync('edgeone.json', 'dist/edgeone.json');

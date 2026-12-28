@@ -22,6 +22,7 @@ const COPY_FILES = [
   'tsconfig.json',
   'tsconfig.tests.json',
   'project.config.json',
+  'edgeone.json',
   'vite.config.ts',
   '.dependency-cruiser.mjs',
   'stryker.config.json',

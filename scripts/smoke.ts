@@ -102,6 +102,14 @@ runInNewContext(
   { timeout: 1000 },
 );
 assert.equal(componentRegistrations, 1);
+const edgeoneConfig = z
+  .object({
+    integrations: z.object({
+      postgres: z.object({ migrations: z.literal('db/migrations') }),
+    }),
+  })
+  .parse(json('dist/edgeone.json'));
+assert.equal(edgeoneConfig.integrations.postgres.migrations, 'db/migrations');
 const skillRoot = join(root, 'skills/validation');
 const { apis } = z
   .object({ apis: z.array(z.object({ name: z.string().min(1) })).min(1) })
