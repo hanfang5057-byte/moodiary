@@ -1,0 +1,7 @@
+export const DEFAULT_PAGE_SIZE = 20;
+export const MAX_PAGE_SIZE = 50;
+export const APPEND_TEXT_MAX_CODE_POINTS = 5000;
+export const SEARCH_QUERY_MAX_CODE_POINTS = 100;
+export const MAX_MEDIA_PER_ENTRY = 9;
+export const MAX_IDEMPOTENCY_KEY_CODE_POINTS = 128;
+export const MAX_TOKEN_CODE_POINTS = 512;

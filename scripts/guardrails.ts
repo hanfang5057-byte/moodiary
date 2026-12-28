@@ -20,6 +20,8 @@ const COPY_DIRECTORIES = ['src', 'scripts', 'type-tests'];
 const COPY_FILES = [
   'package.json',
   'tsconfig.json',
+  'tsconfig.tests.json',
+  'project.config.json',
   'vite.config.ts',
   '.dependency-cruiser.mjs',
   'stryker.config.json',
@@ -54,9 +56,11 @@ function bad(tool: Tool, args: readonly string[], includes: readonly string[]): 
 }
 
 const crossModuleFiles = {
-  'src/modules/guardrail-other/internal.ts': 'export const guardrailInternal = 1;\n',
-  'src/modules/guardrail-other/index.ts': "export { guardrailInternal } from './internal.js';\n",
-  'src/modules/guardrail/guardrail-cross-probe.ts':
+  'src/cloud-functions/modules/guardrail-other/internal.ts':
+    'export const guardrailInternal = 1;\n',
+  'src/cloud-functions/modules/guardrail-other/index.ts':
+    "export { guardrailInternal } from './internal.js';\n",
+  'src/cloud-functions/modules/guardrail/guardrail-cross-probe.ts':
     "import { guardrailInternal } from '../guardrail-other/internal.js';\n\nexport const guardrailCross = guardrailInternal + 1;\n",
 };
 
@@ -102,7 +106,7 @@ const probes: readonly Probe[] = [
     id: 'domain-unvalidated-brand',
     category: 'domain',
     files: {
-      'src/modules/guardrail/guardrail-brand-probe.ts':
+      'src/cloud-functions/modules/guardrail/guardrail-brand-probe.ts':
         "import { z } from 'zod';\nconst id = z.string().brand<'ProbeId'>();\ntype ProbeId = z.output<typeof id>;\n\nexport const guardrailUnvalidatedId: ProbeId = 'unvalidated-id';\n",
     },
     steps: [bad('tsc', [], ['TS2322', 'ProbeId'])],
@@ -111,7 +115,7 @@ const probes: readonly Probe[] = [
     id: 'domain-readonly-mutation',
     category: 'domain',
     files: {
-      'src/modules/guardrail/guardrail-readonly-probe.ts':
+      'src/cloud-functions/modules/guardrail/guardrail-readonly-probe.ts':
         "export function guardrailMutate(item: { readonly title: string }): void {\n  item.title = 'mutated';\n}\n",
     },
     steps: [bad('tsc', [], ['TS2540', 'read-only property'])],
@@ -125,13 +129,13 @@ const probes: readonly Probe[] = [
     id: 'state-missing-branch',
     category: 'state',
     files: {
-      'src/modules/guardrail/guardrail-state-probe.ts':
+      'src/cloud-functions/modules/guardrail/guardrail-state-probe.ts':
         "export function label(state: 'open' | 'closed'): string { switch (state) { case 'open': return 'open'; } }",
     },
     steps: [
       bad(
         'lint',
-        ['src/modules/guardrail/guardrail-state-probe.ts'],
+        ['src/cloud-functions/modules/guardrail/guardrail-state-probe.ts'],
         ['switch-exhaustiveness-check'],
       ),
     ],
@@ -140,10 +144,10 @@ const probes: readonly Probe[] = [
     id: 'test-discovery',
     category: 'gate',
     files: {
-      'src/modules/guardrail/discovery.test.ts':
+      'src/cloud-functions/modules/guardrail/discovery.test.ts':
         "import { it, expect } from 'vite-plus/test'; it('runs a discovered test', () => { expect(1 + 1).toBe(2); });",
     },
-    steps: [ok('test', ['src/modules/guardrail/discovery.test.ts'], ['1 passed'])],
+    steps: [ok('test', ['src/cloud-functions/modules/guardrail/discovery.test.ts'], ['1 passed'])],
   },
   {
     id: 'async-floating-promise',
@@ -230,11 +234,73 @@ const probes: readonly Probe[] = [
     steps: [bad('arch', [], ['no-circular'])],
   },
   {
+    id: 'no-tooling-bridge',
+    category: 'architecture',
+    files: {
+      'scripts/bridge.ts': "export {onRequestGet} from '../src/cloud-functions/api/health.js';",
+      'src/miniprogram/bridge.ts': "export {onRequestGet} from '../../scripts/bridge.js';",
+    },
+    steps: [bad('arch', [], ['no-tooling-imports'])],
+  },
+  {
+    id: 'runtime-isolation',
+    category: 'architecture',
+    files: {
+      'src/cloud-functions/adapters/private.ts': 'export const server = 1;',
+      'src/miniprogram/client.ts':
+        "export {server} from '../cloud-functions/adapters/private.js'; export {readFile} from 'node:fs';",
+      'src/cloud-functions/adapters/client.ts': "import '../../miniprogram/app.js';",
+      'src/shared/leak.ts': "export {server} from '../cloud-functions/adapters/private.js';",
+    },
+    steps: [
+      bad(
+        'arch',
+        [],
+        [
+          'client-isolated',
+          'server-isolated',
+          'no-node-in-portable-code',
+          'shared-cannot-import-modules-or-adapters',
+        ],
+      ),
+    ],
+  },
+  {
+    id: 'runtime-globals',
+    category: 'architecture',
+    files: {
+      'src/miniprogram/node.ts': 'export const platform = process.platform;',
+      'src/shared/platform.ts': 'export const platform = wx.getStorageSync;',
+      'src/cloud-functions/platform.ts': 'export const platform = wx.getStorageSync;',
+    },
+    steps: [
+      bad('tsc', ['-p', 'src/miniprogram'], ['process']),
+      bad('tsc', ['-p', 'src/shared'], ['wx']),
+      bad('tsc', [], ['src/cloud-functions/platform.ts', 'wx']),
+    ],
+  },
+  {
+    id: 'runtime-legal',
+    category: 'architecture',
+    files: {
+      'src/miniprogram/legal.ts':
+        "import {ok} from '../shared/result.js'; export const login = ok(wx.login);",
+      'src/cloud-functions/api/legal.ts':
+        "import {ok} from '../../shared/result.js'; export const response = ok(Response);",
+    },
+    steps: [
+      ok('tsc', ['-p', 'src/miniprogram']),
+      ok('tsc', ['-p', 'src/shared']),
+      ok('tsc'),
+      ok('arch', [], ['no dependency violations found']),
+    ],
+  },
+  {
     id: 'architecture-illegal-dependency',
     category: 'architecture',
     files: {
-      'src/adapters/guardrail.ts': 'export const adapter = 1;',
-      'src/modules/guardrail/guardrail-adapter-probe.ts':
+      'src/cloud-functions/adapters/guardrail.ts': 'export const adapter = 1;',
+      'src/cloud-functions/modules/guardrail/guardrail-adapter-probe.ts':
         "export { adapter } from '../../adapters/guardrail.js';",
     },
     steps: [bad('arch', [], ['modules-cannot-import-adapters'])],
@@ -261,8 +327,8 @@ const probes: readonly Probe[] = [
     id: 'architecture-production-imports-test',
     category: 'architecture',
     files: {
-      'src/modules/guardrail/service.test.ts': 'export {};',
-      'src/modules/guardrail/guardrail-test-import-probe.ts':
+      'src/cloud-functions/modules/guardrail/service.test.ts': 'export {};',
+      'src/cloud-functions/modules/guardrail/guardrail-test-import-probe.ts':
         "import './service.test.js';\n\nexport const guardrailTestImport = 1;\n",
     },
     steps: [bad('arch', [], ['production-cannot-import-tests'])],
@@ -271,7 +337,7 @@ const probes: readonly Probe[] = [
     id: 'architecture-production-imports-dev',
     category: 'architecture',
     files: {
-      'src/modules/guardrail/guardrail-dev-import-probe.ts':
+      'src/cloud-functions/modules/guardrail/guardrail-dev-import-probe.ts':
         "import ts from 'typescript';\n\nexport const guardrailDevDependency = ts;\n",
     },
     steps: [bad('arch', [], ['production-cannot-import-dev-dependencies'])],
@@ -280,13 +346,13 @@ const probes: readonly Probe[] = [
     id: 'side-effect-dns',
     category: 'side-effect',
     files: {
-      'src/modules/guardrail/dns.ts': "export { lookup } from 'node:dns/promises';",
+      'src/cloud-functions/modules/guardrail/dns.ts': "export { lookup } from 'node:dns/promises';",
       'src/shared/guardrail-dns.ts': "export { lookup } from 'dns/promises';",
     },
     steps: [
       bad(
         'lint',
-        ['src/modules/guardrail/dns.ts', 'src/shared/guardrail-dns.ts'],
+        ['src/cloud-functions/modules/guardrail/dns.ts', 'src/shared/guardrail-dns.ts'],
         ['no-restricted-imports', "'node:dns/promises'", "'dns/promises'"],
       ),
       bad(
@@ -413,7 +479,8 @@ const probes: readonly Probe[] = [
     id: 'side-effect-legal-control',
     category: 'side-effect',
     files: {
-      'src/adapters/guardrail-dns.ts': "export { lookup } from 'node:dns/promises';",
+      'src/cloud-functions/adapters/guardrail-dns.ts':
+        "export { lookup } from 'node:dns/promises';",
       'src/shared/guardrail-pure-control.ts': [
         'export function resolve(lookup: (host: string) => Promise<string>, host: string) { return lookup(host); }',
         'interface RandomSource {',
@@ -429,18 +496,38 @@ const probes: readonly Probe[] = [
       ].join('\n'),
     },
     steps: [
-      ok('lint', ['src/shared/guardrail-pure-control.ts', 'src/adapters/guardrail-dns.ts']),
+      ok('lint', [
+        'src/shared/guardrail-pure-control.ts',
+        'src/cloud-functions/adapters/guardrail-dns.ts',
+      ]),
       ok('arch', [], ['no dependency violations found']),
       ok('directives', [], ['Ignore-directive check passed']),
+    ],
+  },
+  {
+    id: 'artifact-layout',
+    category: 'gate',
+    files: {
+      'src/db/migrations/0001_probe.sql': 'SELECT 1;\n',
+      'src/miniprogram/skills/probe/SKILL.md': '# Probe\n',
+      'src/miniprogram/skills/probe/mcp.json': '{}\n',
+      'dist/stale.test.js': '',
+    },
+    steps: [
+      ok('fmt'),
+      ok('verify', [], ['Built mini program, cloud function and migrations verified.']),
     ],
   },
   {
     id: 'gate-untested-entry',
     category: 'gate',
     files: {
-      'src/modules/guardrail/index.ts': 'export function uncovered() { return 1; }',
+      'src/cloud-functions/modules/guardrail/index.ts': 'export function uncovered() { return 1; }',
     },
-    steps: [ok('fmt'), bad('verify', [], ['src/modules/guardrail/index.ts', 'per-file threshold'])],
+    steps: [
+      ok('fmt'),
+      bad('verify', [], ['src/cloud-functions/modules/guardrail/index.ts', 'per-file threshold']),
+    ],
   },
   {
     id: 'gate-undiscovered-test',
@@ -494,7 +581,7 @@ const probes: readonly Probe[] = [
 ];
 
 function createWorkspace(id: string): string {
-  const workspace = mkdtempSync(path.join(tmpdir(), `demo-project-guardrails-${id}-`));
+  const workspace = mkdtempSync(path.join(tmpdir(), `little-days-guardrails-${id}-`));
   for (const directory of COPY_DIRECTORIES) {
     cpSync(path.join(ROOT, directory), path.join(workspace, directory), { recursive: true });
   }
@@ -520,7 +607,7 @@ function commandFor(
 ): readonly [string, readonly string[]] {
   switch (tool) {
     case 'tsc':
-      return [TSC, ['--noEmit']];
+      return [TSC, ['--noEmit', ...args]];
     case 'lint':
       return [VP, ['lint', ...args]];
     case 'arch':

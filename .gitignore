@@ -10,3 +10,4 @@ coverage/
 *.tsbuildinfo
 *.log
 .DS_Store
+project.private.config.json

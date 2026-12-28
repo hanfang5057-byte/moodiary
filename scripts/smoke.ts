@@ -1,100 +1,176 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { basename, join } from 'node:path';
+import { z } from 'zod';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const cli = path.join(root, 'dist/main.mjs');
-
-function runCli(args: readonly string[]): {
-  readonly status: number | null;
-  readonly stdout: string;
-  readonly stderr: string;
-} {
-  const result = spawnSync(process.execPath, [cli, ...args], {
-    cwd: root,
-    encoding: 'utf8',
-    env: { ...process.env, NO_COLOR: '1' },
-  });
-  return {
-    status: result.status,
-    stdout: result.stdout ?? '',
-    stderr: result.stderr ?? '',
-  };
+function json(path: string): unknown {
+  return JSON.parse(readFileSync(path, 'utf8'));
 }
-
-function lineAt(lines: readonly string[], index: number): string {
-  const line = lines[index];
-  if (line === undefined) {
-    throw new Error(`Expected output line ${index + 1}, but found only ${lines.length} lines.`);
+const { miniprogramRoot: root } = z
+  .object({ miniprogramRoot: z.literal('dist/miniprogram/') })
+  .parse(json('project.config.json'));
+const appConfig = z
+  .object({
+    renderer: z.literal('skyline'),
+    componentFramework: z.literal('glass-easel'),
+    lazyCodeLoading: z.literal('requiredComponents'),
+    rendererOptions: z.object({
+      skyline: z.object({
+        defaultDisplayBlock: z.literal(true),
+        defaultContentBox: z.literal(true),
+        disableABTest: z.literal(true),
+      }),
+    }),
+    pages: z.array(z.string().min(1)).min(1),
+    subPackages: z
+      .array(
+        z.object({
+          root: z.literal('skills'),
+          independent: z.literal(true),
+          pages: z.array(z.string()).length(0),
+        }),
+      )
+      .min(1),
+    agent: z.object({
+      skills: z
+        .array(
+          z.object({
+            name: z.string().min(1),
+            description: z.string().min(1),
+            path: z.literal('skills/validation'),
+          }),
+        )
+        .min(1),
+    }),
+    window: z.object({ navigationStyle: z.literal('custom') }),
+  })
+  .parse(json(join(root, 'app.json')));
+const { pages } = appConfig;
+function checkRegistration(name: string, globalName: string): void {
+  let calls = 0;
+  runInNewContext(
+    readFileSync(join(root, name + '.js'), 'utf8'),
+    {
+      [globalName]: (options: unknown) => {
+        assert.ok(options && typeof options === 'object');
+        calls += 1;
+      },
+      module: { exports: {} },
+      exports: {},
+    },
+    { timeout: 1000 },
+  );
+  assert.equal(calls, 1, name);
+}
+checkRegistration('app', 'App');
+for (const page of pages) {
+  checkRegistration(page, 'Page');
+  assert.ok(readFileSync(join(root, page + '.wxml'), 'utf8').trim());
+  assert.ok(readFileSync(join(root, page + '.wxss'), 'utf8').trim());
+}
+assert.equal(appConfig.window.navigationStyle, 'custom');
+assert.ok(existsSync(join(root, 'assets/p0-media.png')));
+const shellConfig = z
+  .object({ component: z.literal(true) })
+  .parse(json(join(root, 'components/page-shell/index.json')));
+assert.equal(shellConfig.component, true);
+for (const file of ['index.js', 'index.wxml', 'index.wxss', 'index.json']) {
+  assert.ok(existsSync(join(root, 'components/page-shell', file)));
+}
+const diagConfig = z
+  .object({
+    usingComponents: z.object({
+      'page-shell': z.literal('../../components/page-shell/index'),
+    }),
+  })
+  .parse(json(join(root, 'pages/diag/index.json')));
+assert.equal(diagConfig.usingComponents['page-shell'], '../../components/page-shell/index');
+let componentRegistrations = 0;
+runInNewContext(
+  readFileSync(join(root, 'components/page-shell/index.js'), 'utf8'),
+  {
+    Component: (options: unknown) => {
+      assert.ok(options && typeof options === 'object');
+      componentRegistrations += 1;
+    },
+    wx: {},
+    getCurrentPages: () => [],
+    module: { exports: {} },
+    exports: {},
+  },
+  { timeout: 1000 },
+);
+assert.equal(componentRegistrations, 1);
+const skillRoot = join(root, 'skills/validation');
+const { apis } = z
+  .object({ apis: z.array(z.object({ name: z.string().min(1) })).min(1) })
+  .parse(json(join(skillRoot, 'mcp.json')));
+assert.deepEqual(
+  apis.map((api) => api.name),
+  ['probeRuntime', 'probeImage', 'probeAccount'],
+);
+for (const file of ['SKILL.md', 'index.js', 'mcp.json']) {
+  assert.ok(existsSync(join(skillRoot, file)));
+}
+const registeredSkillNames: string[] = [];
+const createdSkillPaths: string[] = [];
+runInNewContext(
+  readFileSync(join(skillRoot, 'index.js'), 'utf8'),
+  {
+    wx: {
+      modelContext: {
+        createSkill: (path: string) => {
+          createdSkillPaths.push(path);
+          return {
+            registerAPI: (name: string) => {
+              registeredSkillNames.push(name);
+            },
+          };
+        },
+      },
+    },
+    module: { exports: {} },
+    exports: {},
+  },
+  { timeout: 1000 },
+);
+assert.deepEqual(createdSkillPaths, ['skills/validation']);
+assert.deepEqual(registeredSkillNames, ['probeRuntime', 'probeImage', 'probeAccount']);
+assert.ok(existsSync('dist/cloud-functions/api/p0/identity.js'));
+assert.ok(existsSync('dist/cloud-functions/api/p0/transaction.js'));
+for (const route of [
+  'v1/session.js',
+  'v1/account.js',
+  'v1/permission.js',
+  'v1/entries/append.js',
+  'v1/days/month.js',
+  'v1/days/read.js',
+  'v1/days/changes.js',
+  'v1/search.js',
+]) {
+  assert.ok(existsSync(join('dist/cloud-functions/api', route)), route);
+}
+const url = new URL('../dist/cloud-functions/api/health.js', import.meta.url);
+const health = z
+  .object({ onRequestGet: z.function({ input: [], output: z.instanceof(Response) }) })
+  .parse(await import(url.href));
+const response = health.onRequestGet();
+assert.equal(response.status, 204);
+assert.equal(response.body, null);
+for (const file of readdirSync('src/miniprogram', { recursive: true, encoding: 'utf8' })) {
+  if (['SKILL.md', 'mcp.json', 'AGENTS.md'].includes(basename(file))) {
+    assert.deepEqual(readFileSync(join(root, file)), readFileSync(join('src/miniprogram', file)));
   }
-  return line;
 }
-
-function outputLines(stdout: string): readonly string[] {
-  return stdout.trimEnd().split('\n');
+for (const file of readdirSync('src/db/migrations', { recursive: true, encoding: 'utf8' })) {
+  if (file.endsWith('.sql'))
+    assert.deepEqual(
+      readFileSync(join('dist/db/migrations', file)),
+      readFileSync(join('src/db/migrations', file)),
+    );
 }
-
-const demo = runCli([]);
-assert.equal(demo.status, 0, `built demo failed: ${demo.stderr}`);
-assert.equal(demo.stderr, '');
-const demoLines = outputLines(demo.stdout);
-assert.equal(demoLines.length, 9);
-const demoCreated = lineAt(demoLines, 0);
-const demoRunning = lineAt(demoLines, 1);
-const demoCompleted = lineAt(demoLines, 2);
-const secondRunning = lineAt(demoLines, 4);
-const demoFailed = lineAt(demoLines, 5);
-assert.equal(
-  demoCreated,
-  JSON.stringify({ id: 'demo-1', title: 'Draft the API contract', status: 'pending' }),
-);
-assert.match(demoRunning, /"id":"demo-1"/);
-assert.match(demoRunning, /"status":"running"/);
-assert.match(demoRunning, /"startedAt":\d+/);
-assert.match(demoCompleted, /"status":"completed"/);
-assert.match(demoCompleted, /"completedAt":\d+/);
-assert.match(secondRunning, /"id":"demo-2"/);
-assert.match(demoFailed, /"status":"failed"/);
-assert.match(demoFailed, /"reason":"Lint gate failed"/);
-assert.equal(lineAt(demoLines, 6), demoCompleted);
-assert.equal(lineAt(demoLines, 7), demoFailed);
-assert.equal(lineAt(demoLines, 8), `[${demoCompleted},${demoFailed}]`);
-
-const custom = runCli([
-  'create',
-  'smoke-task',
-  'Smoke test',
-  '--',
-  'start',
-  'smoke-task',
-  '--',
-  'complete',
-  'smoke-task',
-  '--',
-  'show',
-  'smoke-task',
-  '--',
-  'list',
-]);
-assert.equal(custom.status, 0, `custom batch failed: ${custom.stderr}`);
-assert.equal(custom.stderr, '');
-const customLines = outputLines(custom.stdout);
-assert.equal(customLines.length, 5);
-assert.equal(
-  lineAt(customLines, 0),
-  JSON.stringify({ id: 'smoke-task', title: 'Smoke test', status: 'pending' }),
-);
-assert.match(lineAt(customLines, 1), /"status":"running"/);
-assert.match(lineAt(customLines, 2), /"status":"completed"/);
-assert.equal(lineAt(customLines, 3), lineAt(customLines, 2));
-assert.equal(lineAt(customLines, 4), `[${lineAt(customLines, 2)}]`);
-
-const invalid = runCli(['create', 'INVALID ID', '   ']);
-assert.equal(invalid.status, 2);
-assert.equal(invalid.stdout, '');
-assert.match(invalid.stderr, /^Invalid command:/);
-
-process.stdout.write(
-  'Built CLI smoke test passed: demo lifecycle, custom batch and invalid input.\n',
-);
+for (const file of readdirSync('dist', { recursive: true, encoding: 'utf8' })) {
+  assert.doesNotMatch(file, /\.test\.|\.ts$|tsconfig\.json$|(^|\/)\.env/);
+}
+process.stdout.write('Built mini program, cloud function and migrations verified.\n');
