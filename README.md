@@ -4,6 +4,8 @@
 
 远程仓库：[hanfang5057-byte/demo-project](https://github.com/hanfang5057-byte/demo-project)。
 
+产品范围、Skyline 阅读体验、微信小微与服务端接口、数据交付及验收见 [开发文档](docs/development.md)。
+
 ## 文档与权威来源
 
 - [`DESIGN.md`](DESIGN.md)：设计初心与关键取舍的唯一权威，也是工程反思和母版优化的基准。
