@@ -18,6 +18,7 @@ import {
   wxPositionStore,
   type ReadingPosition,
 } from '../../reader/position.js';
+import { wxPermissionStore } from '../../reader/permission-store.js';
 import { TodayController } from '../../reader/today-controller.js';
 
 const PERMISSION_BAR_HEIGHT = 56;
@@ -170,7 +171,11 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
     return;
   }
   const session = opened.value;
-  const source = new TodayController({ api, positions: wxPositionStore });
+  const source = new TodayController({
+    api,
+    permissions: wxPermissionStore,
+    positions: wxPositionStore,
+  });
   controller = source;
   const state = await source.start(session);
   if (epoch !== pageEpoch) {

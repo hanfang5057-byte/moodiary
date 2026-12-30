@@ -29,6 +29,7 @@ export interface TodayState {
   readonly scrollNonce: number;
   readonly writeEnabled: boolean;
   readonly revision: number;
+  readonly permissionStorageError: boolean;
   readonly pendingPermission: PermissionRequest | null;
   readonly switching: boolean;
   readonly permissionMessage: string;
@@ -55,6 +56,7 @@ export function initialTodayState(): TodayState {
     scrollNonce: 0,
     writeEnabled: false,
     revision: 0,
+    permissionStorageError: false,
     pendingPermission: null,
     switching: false,
     permissionMessage: '',

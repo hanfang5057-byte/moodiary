@@ -21,7 +21,7 @@
 
     <view wx:elif="{{view.phase === 'empty'}}" class="state">
       <text class="state-title">今天还没有记录</text>
-      <text wx:if="{{!view.pendingPermission && !view.switching}}" class="state-message">{{view.writeEnabled ? '试着对小微说「帮我记一下，今天……」。' : '开启下方的「小微代记」，就能在微信里说话记日记。'}}</text>
+      <text wx:if="{{!view.permissionStorageError && !view.pendingPermission && !view.switching}}" class="state-message">{{view.writeEnabled ? '试着对小微说「帮我记一下，今天……」。' : '开启下方的「小微代记」，就能在微信里说话记日记。'}}</text>
       <button class="action" bindtap="onRetry">刷新</button>
     </view>
 
@@ -69,12 +69,13 @@
       <view class="permission-copy">
         <text class="permission-label">小微代记</text>
         <text wx:if="{{view.switching}}" class="permission-message">正在核对授权状态…</text>
+        <text wx:elif="{{view.permissionStorageError}}" class="permission-message">无法读取本机授权记录，请重新核对。</text>
         <text wx:elif="{{view.permissionMessage}}" class="permission-message">{{view.permissionMessage}}</text>
         <text wx:elif="{{!view.writeEnabled}}" class="permission-message">允许小微按你的要求追加文字日记</text>
       </view>
-      <block wx:if="{{view.pendingPermission}}">
+      <block wx:if="{{view.permissionStorageError || view.pendingPermission}}">
         <button size="mini" disabled="{{view.switching}}" bindtap="onShow">核对</button>
-        <button class="permission-retry" size="mini" disabled="{{view.switching}}" bindtap="onPermissionRetry">{{view.pendingPermission.enabled ? '重试开启' : '重试关闭'}}</button>
+        <button wx:if="{{view.pendingPermission && !view.permissionStorageError}}" class="permission-retry" size="mini" disabled="{{view.switching}}" bindtap="onPermissionRetry">{{view.pendingPermission.enabled ? '重试开启' : '重试关闭'}}</button>
       </block>
       <switch wx:else
         checked="{{view.writeEnabled}}"

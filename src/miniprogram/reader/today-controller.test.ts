@@ -150,7 +150,25 @@ function positionKey(accountKeyValue: string, day: string): string {
 function create() {
   const { api, state } = makeApi();
   const { positions, store } = makePositions();
-  return { controller: new TodayController({ api, positions: store }), state, positions };
+  const saved = new Map<string, PermissionRequest>();
+  return {
+    controller: new TodayController({
+      api,
+      positions: store,
+      permissions: {
+        read: (key) => ({ ok: true, value: saved.get(key) ?? null }),
+        save(key, request) {
+          saved.set(key, request);
+          return true;
+        },
+        clear(key) {
+          saved.delete(key);
+        },
+      },
+    }),
+    state,
+    positions,
+  };
 }
 
 it('loads today from the account and keeps the base state on failure', async () => {

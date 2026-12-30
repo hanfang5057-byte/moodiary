@@ -32,6 +32,7 @@ import {
   sessionExpired,
   type TodayState,
 } from './model.js';
+import { matchesPermission, type PermissionStore } from './permission-store.js';
 import type { PositionStore } from './position.js';
 
 export const TODAY_PAGE_SIZE = 20;
@@ -46,6 +47,7 @@ export interface TodayApi {
 
 export interface TodayDeps {
   readonly api: TodayApi;
+  readonly permissions: PermissionStore;
   readonly positions: PositionStore;
 }
 
@@ -99,6 +101,7 @@ export class TodayController {
       writeEnabled: session.writeEnabled,
       revision: session.revision,
     };
+    this.restorePermission(session.accountKey);
     return this.loadInitial(session);
   }
 
@@ -122,7 +125,7 @@ export class TodayController {
       return this.failInitial(account.error);
     }
     if (generation === this.permissionGeneration && account.value.revision >= this.state.revision)
-      this.state = applyAccount(this.state, account.value);
+      this.observeAccount(session.accountKey, account.value);
     return this.loadDay(session, account.value.today);
   }
 
@@ -177,7 +180,7 @@ export class TodayController {
     if (generation !== this.permissionGeneration || account.value.revision < this.state.revision) {
       return this.checkChanges();
     }
-    this.state = applyAccount(this.state, account.value);
+    this.observeAccount(session.accountKey, account.value);
     if (account.value.today !== this.state.day) {
       return this.loadDay(session, account.value.today);
     }
@@ -278,6 +281,35 @@ export class TodayController {
     );
   }
 
+  private restorePermission(account: string, stored = this.deps.permissions.read(account)): void {
+    if (!stored.ok) {
+      this.state = {
+        ...this.state,
+        permissionStorageError: true,
+        permissionMessage: '无法读取本机授权记录，请重新核对。',
+      };
+      return;
+    }
+    let pending = stored.value;
+    if (pending && this.state.revision > pending.expectedRevision) {
+      this.deps.permissions.clear(account, pending);
+      pending = null;
+    }
+    this.state = {
+      ...this.state,
+      permissionStorageError: false,
+      pendingPermission: pending,
+      permissionMessage: pending ? '授权状态未确认。' : '',
+    };
+  }
+
+  private observeAccount(account: string, value: AccountResponse): void {
+    if (this.state.permissionStorageError) this.restorePermission(account);
+    const pending = this.state.pendingPermission;
+    this.state = applyAccount(this.state, value);
+    if (pending && !this.state.pendingPermission) this.deps.permissions.clear(account, pending);
+  }
+
   async setPermission(enabled: boolean): Promise<TodayState> {
     if (this.state.pendingPermission) return this.state;
     return this.sendPermission({ enabled, expectedRevision: this.state.revision });
@@ -290,6 +322,22 @@ export class TodayController {
   private async sendPermission(request: PermissionRequest | null): Promise<TodayState> {
     const session = this.session;
     if (!session || !request || this.state.switching) return this.state;
+    const { accountKey } = session;
+    const { permissions } = this.deps;
+    const retry = this.state.pendingPermission !== null;
+    const stored = permissions.read(accountKey);
+    if (
+      !stored.ok ||
+      (retry
+        ? !matchesPermission(stored.value, request)
+        : stored.value !== null && stored.value.expectedRevision >= request.expectedRevision)
+    ) {
+      this.restorePermission(accountKey, stored);
+      return this.state;
+    }
+    if (!retry && !permissions.save(accountKey, request)) {
+      return this.commit(permissionFailure(this.state, '本机无法保存授权操作，未发送请求。'));
+    }
     this.permissionGeneration++;
     this.commit(permissionBegin(this.state));
     const result = await this.deps.api.setPermission(request);
@@ -308,10 +356,11 @@ export class TodayController {
         }
         if (!account.ok && account.error.code === 'SESSION_EXPIRED') return this.expireSession();
         if (account.ok && account.value.revision > this.state.revision) {
-          this.state = applyAccount(this.state, account.value);
+          this.observeAccount(session.accountKey, account.value);
         }
         // Only a newer revision rules out a delayed write using the original CAS.
         if (this.state.revision > request.expectedRevision) {
+          permissions.clear(accountKey, request);
           return this.commit(permissionFailure(this.state, '授权状态已重新读取。'));
         }
         return this.commit(
@@ -321,8 +370,12 @@ export class TodayController {
           ),
         );
       }
+      if (retry && this.state.pendingPermission)
+        return this.commit(permissionFailure(this.state, '重试被拒，原授权状态未确认。'));
+      permissions.clear(accountKey, request);
       return this.commit(permissionFailure(this.state, failureMessage(result.error)));
     }
+    permissions.clear(accountKey, request);
     if (result.value.revision < this.state.revision) {
       return this.commit(permissionFailure(this.state, ''));
     }
