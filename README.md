@@ -1,6 +1,6 @@
 # 小满日记 · Little Days
 
-小满日记让个人 Agent 代用户记录生活，用户在小程序里按日回看。小微只提供文字追加工具，小程序只提供阅读与授权管理。双方分别用微信登录，同一账户共享代记设置。测试环境已跑通开启、写入、阅读与撤权。小微尚未开通，真实对话和真机验收待完成。
+小满日记让个人 Agent 代用户记录生活。用户对小微明确说出记录请求，工具登录后即可追加文字日记。用户打开小程序按日回看。隔离环境已跑通首次记录与阅读，真实小微对话和真机验收待完成。
 
 [项目仓库](https://github.com/hanfang5057-byte/moodiary) · 母版基线：[demo-project@v1.3.0](https://github.com/hanfang5057-byte/demo-project/tree/547554786a288c6d191aa85e16ca0857104d94d4)。
 
@@ -48,9 +48,9 @@ Makers 关联 GitHub 的 `main`，根目录为仓库根，构建命令 `npm run 
 
 ## P1 基础设施与契约
 
-- 共享契约：`src/shared/contracts/` 定义会话、账户、授权、追加、日历、按日读取、变化与搜索的 Zod Schema；`src/shared/errors.ts` 维护错误码、HTTP 状态与重试策略；`src/shared/datetime.ts` 维护日期、时间、版本与阅读/搜索排序规则；`src/shared/fixtures/p1.json` 是三端共用的成功与失败样例。
-- 云端接口：`/api/v1/session`、`GET /api/v1/account`、`/api/v1/permission`、`/api/v1/entries/append`、`/api/v1/days/month`、`/api/v1/days/read`、`/api/v1/days/changes`、`/api/v1/search`。入口只做装配、鉴权、校验与响应映射；业务规则位于 `src/cloud-functions/modules/`，数据库与微信适配器位于 `src/cloud-functions/adapters/`。
-- 数据库按顺序执行 `src/db/migrations/`。0003 仅使早期带角色的令牌失效。保留可空的旧列供 0002 重放，当前会话无角色，重复部署保留账户、日记和当前会话。首次升级需核对数据库和函数版本。
+- 共享契约：`src/shared/contracts/` 定义会话、账户、追加、日历、按日读取、变化与搜索的 Zod Schema；`src/shared/errors.ts` 维护错误码、HTTP 状态与重试策略；`src/shared/datetime.ts` 维护日期、时间、版本与阅读/搜索排序规则；`src/shared/fixtures/p1.json` 是三端共用的成功与失败样例。
+- 云端接口：`/api/v1/session`、`GET /api/v1/account`、`/api/v1/entries/append`、`/api/v1/days/month`、`/api/v1/days/read`、`/api/v1/days/changes`、`/api/v1/search`。入口只做装配、鉴权、校验与响应映射；业务规则位于 `src/cloud-functions/modules/`，数据库与微信适配器位于 `src/cloud-functions/adapters/`。
+- 按文件名顺序执行 `src/db/migrations/`。0004 同时支持空库初始化后的安装和旧库升级。首次升级使旧会话失效，保留账户、日记与回执。重复部署保留新会话。发布前在隔离库验证迁移与配套云函数。
 - 服务端配置 `WECHAT_APP_ID`、`WECHAT_APP_SECRET`、`MY_PG_URL`、`MY_PG_SECRET_KEY` 和 `P1_CURSOR_SECRET`，不提交到 Git。
 - 读端基础：`src/miniprogram/theme.ts` 提供视觉变量与四档字号，`src/miniprogram/layout.ts` 计算状态栏、胶囊避让、底部安全区和内容高度，`src/miniprogram/components/page-shell/` 是 Skyline 导航外壳，已用于技术诊断页；`src/miniprogram/api-client.ts` 用共享 Schema 解析 P1 响应与错误。
 - Skill 契约：`src/miniprogram/skills/journal/contract.ts` 使用共享 Schema 校验追加请求并映射服务端失败；P2 已在该目录注册 `append_entry`，见下节。
@@ -61,7 +61,6 @@ Makers 关联 GitHub 的 `main`，根目录为仓库根，构建命令 `npm run 
 
 - `pages/today/index` 是默认入口：通过 `session` 取得用户会话后读取 `GET account` 与 `days/read`，按账户日渲染条目并用同一阅读器向前/向后续载；`scroll-view` 仅保留一个纵向滚动容器，`entryId` 为稳定键。首次加载为骨架，空日、失败重试互斥；切日或重新进入时按本机保存的 `entryId + 视口偏移` 恢复位置，续载时保留锚点。
 - 阅读期间能在前台核对账户与当日变化：`days/changes` 返回新增数量时显示「N 条新记录」并保持原位，点击后用新快照把第一条新增作为目标，不把内容直接拼到旧窗口末尾。页面隐藏后停止轮询，跨日时重新读取账户当天。
-- 今天页底部的「小微代记」默认关闭。用户切换时提交目标值和当前修订号。冲突后重读账户，关闭不影响历史阅读。工具每次调用重新登录，服务端在追加事务中检查开关和会话签发时的修订号。
 - `skills/journal` 只向模型提供 `append_entry`，成功回执包含归属日、条目标识和可选阅读路径，不返回历史内容。未知时间保持为空。提交结果不明确时不声称成功。
 
 - [测试环境端到端结果](docs/p2-e2e.md) · [模拟器截图](docs/p2-session-e2e.jpg) · [真机待验项](docs/p2-verification.md)

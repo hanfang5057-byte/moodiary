@@ -60,7 +60,7 @@ it('maps network, HTTP, malformed and unknown errors to shared codes', async () 
   expect(await api.rpc('rpc', {})).toStrictEqual(err('UNAVAILABLE'));
 
   const failures: Array<readonly [Response, string]> = [
-    [Response.json({ message: 'REVISION_CONFLICT' }, { status: 409 }), 'REVISION_CONFLICT'],
+    [Response.json({ message: 'KEY_CONFLICT' }, { status: 409 }), 'KEY_CONFLICT'],
     [Response.json({ message: 'SOMETHING_ELSE' }, { status: 500 }), 'UNAVAILABLE'],
     [Response.json({ message: 123 }, { status: 500 }), 'UNAVAILABLE'],
     [Response.json([], { status: 500 }), 'UNAVAILABLE'],

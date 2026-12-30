@@ -160,7 +160,7 @@
 
 .new-records {
   position: absolute;
-  bottom: 68px;
+  bottom: 12px;
   left: 50%;
   padding: 9px 16px;
   border-radius: 18px;
@@ -169,41 +169,4 @@
   font-size: 13px;
   line-height: 18px;
   transform: translateX(-50%);
-}
-
-.permission-bar {
-  display: flex;
-  flex-shrink: 0;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  height: 56px;
-  padding: 0 24px;
-  border-top: 1px solid var(--ld-border, #d9cfbc);
-  background-color: var(--ld-sheet-raised, #fffdf8);
-  box-sizing: border-box;
-}
-
-.permission-copy {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  flex-direction: column;
-  padding-right: 12px;
-}
-
-.permission-label {
-  color: var(--ld-ink, #2d2b25);
-  font-size: 14px;
-  line-height: 20px;
-}
-
-.permission-message {
-  color: var(--ld-ink-muted, #857e70);
-  font-size: 11px;
-  line-height: 16px;
-}
-
-.permission-retry {
-  margin-left: 6px;
 }

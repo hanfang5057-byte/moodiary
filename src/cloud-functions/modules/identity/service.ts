@@ -39,8 +39,6 @@ export async function createSession(
     accountKey: created.value.accountKey,
     zone: created.value.zone,
     today: todayInZone(now, created.value.zone),
-    writeEnabled: created.value.writeEnabled,
-    revision: created.value.revision,
   });
 }
 
@@ -59,9 +57,6 @@ function toPrincipal(session: StoredSession): Principal {
   return {
     accountKey: session.accountKey,
     zone: session.zone,
-    writeEnabled: session.writeEnabled,
-    revision: session.revision,
-    issuedRevision: session.issuedRevision,
   };
 }
 
@@ -119,7 +114,5 @@ export async function readAccountSummary(
     displayName: summary.value.displayName,
     dayCount: summary.value.dayCount,
     latestDay: summary.value.latestDay,
-    writeEnabled: summary.value.writeEnabled,
-    revision: summary.value.revision,
   });
 }

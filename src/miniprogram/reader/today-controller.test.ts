@@ -1,10 +1,5 @@
 import { expect, it } from 'vite-plus/test';
-import type {
-  AccountResponse,
-  PermissionRequest,
-  PermissionResponse,
-  SessionResponse,
-} from '../../shared/contracts/identity.js';
+import type { AccountResponse, SessionResponse } from '../../shared/contracts/identity.js';
 import type { Entry } from '../../shared/contracts/journal.js';
 import type {
   DayChangesRequest,
@@ -25,8 +20,6 @@ const session: SessionResponse = {
   accountKey,
   zone: 'Asia/Shanghai',
   today: '2026-12-28',
-  writeEnabled: false,
-  revision: 0,
 };
 
 const account: AccountResponse = {
@@ -35,8 +28,6 @@ const account: AccountResponse = {
   displayName: null,
   dayCount: 3,
   latestDay: '2026-12-28',
-  writeEnabled: true,
-  revision: 2,
 };
 
 const entry = (entryId: string, time: string | null = '08:00'): Entry => ({
@@ -92,14 +83,11 @@ function makeApi() {
     accountCalls: 0,
     dayRequests: [] as DayReadRequest[],
     changeRequests: [] as DayChangesRequest[],
-    permissionRequests: [] as PermissionRequest[],
     account: (): Promise<ApiResult<AccountResponse>> => Promise.resolve(ok(account)),
     day: (_input: DayReadRequest): Promise<ApiResult<DayReadResponse>> =>
       Promise.resolve(ok(dayRead())),
     changes: (_input: DayChangesRequest): Promise<ApiResult<DayChangesResponse>> =>
       Promise.resolve(ok({ addedCount: 0, firstAddedId: null, version: 'v_8' })),
-    permission: (_input: PermissionRequest): Promise<ApiResult<PermissionResponse>> =>
-      Promise.resolve(ok({ writeEnabled: true, revision: 3 })),
   };
   const api: TodayApi = {
     setToken(token) {
@@ -116,10 +104,6 @@ function makeApi() {
     readDayChanges(input) {
       state.changeRequests.push(input);
       return state.changes(input);
-    },
-    setPermission(input) {
-      state.permissionRequests.push(input);
-      return state.permission(input);
     },
   };
   return { api, state };
@@ -150,21 +134,10 @@ function positionKey(accountKeyValue: string, day: string): string {
 function create() {
   const { api, state } = makeApi();
   const { positions, store } = makePositions();
-  const saved = new Map<string, PermissionRequest>();
   return {
     controller: new TodayController({
       api,
       positions: store,
-      permissions: {
-        read: (key) => ({ ok: true, value: saved.get(key) ?? null }),
-        save(key, request) {
-          saved.set(key, request);
-          return true;
-        },
-        clear(key) {
-          saved.delete(key);
-        },
-      },
     }),
     state,
     positions,
@@ -187,8 +160,6 @@ it('loads today from the account and keeps the base state on failure', async () 
     version: 'v_7',
     before: 'b',
     after: 'a',
-    writeEnabled: true,
-    revision: 2,
     entries: [{ entryId: 'e2' }, { entryId: 'e3' }],
   });
 
@@ -541,77 +512,6 @@ it('discards a refresh response after the day changes', async () => {
   expect(await refreshing).toMatchObject({ day: '2026-12-29' });
 });
 
-it('switches permission with the current revision and re-reads on conflicts', async () => {
-  const { controller, state } = create();
-  expect(await controller.setPermission(true)).toMatchObject({ phase: 'loading' });
-  await controller.start(session);
-  const success = await controller.setPermission(true);
-  expect(state.permissionRequests[0]).toStrictEqual({
-    enabled: true,
-    expectedRevision: 2,
-  });
-  expect(success).toMatchObject({
-    writeEnabled: true,
-    revision: 3,
-    switching: false,
-  });
-
-  const conflict = create();
-  await conflict.controller.start(session);
-  conflict.state.permission = () => Promise.resolve(fail('REVISION_CONFLICT'));
-  conflict.state.account = () =>
-    Promise.resolve(ok({ ...account, writeEnabled: false, revision: 4 }));
-  expect(await conflict.controller.setPermission(true)).toMatchObject({
-    switching: false,
-    writeEnabled: false,
-    revision: 4,
-  });
-  expect(conflict.controller.getState().permissionMessage).toContain('已重新读取');
-
-  const conflictExpired = create();
-  await conflictExpired.controller.start(session);
-  conflictExpired.state.permission = () => Promise.resolve(fail('REVISION_CONFLICT'));
-  conflictExpired.state.account = () => Promise.resolve(fail('SESSION_EXPIRED'));
-  expect(await conflictExpired.controller.setPermission(true)).toMatchObject({
-    phase: 'blocked',
-    authExpired: true,
-  });
-
-  const conflictFailed = create();
-  await conflictFailed.controller.start(session);
-  conflictFailed.state.permission = () => Promise.resolve(fail('REVISION_CONFLICT'));
-  conflictFailed.state.account = () => Promise.resolve(fail('UNAVAILABLE'));
-  expect(await conflictFailed.controller.setPermission(true)).toMatchObject({
-    switching: false,
-    writeEnabled: true,
-    revision: 2,
-  });
-  expect(conflictFailed.controller.getState().permissionMessage).toContain('重新读取失败');
-
-  const denied = create();
-  await denied.controller.start(session);
-  denied.state.permission = () => Promise.resolve(fail('FORBIDDEN'));
-  expect(await denied.controller.setPermission(true)).toMatchObject({
-    switching: false,
-    permissionMessage: '当前账户未获授权，暂时无法读取日记。',
-  });
-  denied.state.permission = () => Promise.resolve(fail('SESSION_EXPIRED'));
-  expect(await denied.controller.setPermission(true)).toMatchObject({
-    authExpired: true,
-  });
-
-  const busy = create();
-  await busy.controller.start(session);
-  const permissionGate = deferred<ApiResult<PermissionResponse>>();
-  busy.state.permission = () => permissionGate.promise;
-  const firstSwitch = busy.controller.setPermission(true);
-  expect(await busy.controller.setPermission(false)).toMatchObject({
-    switching: true,
-  });
-  permissionGate.resolve(ok({ writeEnabled: true, revision: 3 }));
-  await firstSwitch;
-});
-
 it('remembers only loaded entries with clamped offsets', async () => {
   const { controller, positions } = create();
   controller.rememberPosition('e2', 10);
@@ -632,45 +532,6 @@ it('remembers only loaded entries with clamped offsets', async () => {
     entryId: 'e3',
     offset: 100_000,
   });
-});
-
-it('keeps a newer permission revision when an older account response arrives', async () => {
-  const { controller, state } = create();
-  await controller.start(session);
-  state.permission = () => Promise.resolve(ok({ writeEnabled: true, revision: 3 }));
-  await controller.setPermission(true);
-  state.account = () => Promise.resolve(ok({ ...account, writeEnabled: false, revision: 2 }));
-  const refreshed = await controller.onForeground();
-  expect(refreshed).toMatchObject({ writeEnabled: true, revision: 3 });
-});
-
-it('drops permission responses when an in-flight session expires or is forgotten', async () => {
-  const expired = create();
-  await expired.controller.start(session);
-  const permissionGate = deferred<ApiResult<PermissionResponse>>();
-  expired.state.permission = () => permissionGate.promise;
-  const pending = expired.controller.setPermission(true);
-  expired.state.changes = () => Promise.resolve(fail('SESSION_EXPIRED'));
-  await expired.controller.checkChanges();
-  permissionGate.resolve(ok({ writeEnabled: true, revision: 3 }));
-  expect(await pending).toMatchObject({
-    phase: 'blocked',
-    authExpired: true,
-    writeEnabled: false,
-  });
-
-  const forgotten = create();
-  await forgotten.controller.start(session);
-  const accountGate = deferred<ApiResult<AccountResponse>>();
-  forgotten.state.permission = () => Promise.resolve(fail('REVISION_CONFLICT'));
-  forgotten.state.account = () => accountGate.promise;
-  const conflict = forgotten.controller.setPermission(true);
-  await Promise.resolve();
-  await Promise.resolve();
-  forgotten.controller.forgetSession();
-  accountGate.resolve(ok({ ...account, revision: 4 }));
-  expect(await conflict).toMatchObject({ switching: true });
-  expect(forgotten.controller.getState().permissionMessage).toBe('');
 });
 
 it('drops paged and change responses after the session is replaced', async () => {
@@ -707,175 +568,4 @@ it('ignores a second refresh while one is already in flight', async () => {
   refreshGate.resolve(ok(dayRead([entry('e4')], { version: 'v_8' })));
   await first;
   expect(state.dayRequests).toHaveLength(2);
-});
-
-it('does not let an older permission response override a newer account revision', async () => {
-  const { controller, state } = create();
-  await controller.start(session);
-  const permissionGate = deferred<ApiResult<PermissionResponse>>();
-  state.permission = () => permissionGate.promise;
-  const pending = controller.setPermission(true);
-  state.account = () => Promise.resolve(ok({ ...account, writeEnabled: false, revision: 4 }));
-  await controller.onForeground();
-  permissionGate.resolve(ok({ writeEnabled: true, revision: 3 }));
-  expect(await pending).toMatchObject({
-    writeEnabled: false,
-    revision: 4,
-    switching: false,
-  });
-});
-
-it.each([true, false])(
-  'reconciles a committed switch to %s after losing the response',
-  async (enabled) => {
-    const { state, controller } = create();
-    state.account = () => Promise.resolve(ok({ ...account, writeEnabled: !enabled }));
-    await controller.start(session);
-    state.permission = () => Promise.resolve(fail('UNAVAILABLE'));
-    state.account = () => Promise.resolve(ok({ ...account, writeEnabled: enabled, revision: 3 }));
-    expect(await controller.setPermission(enabled)).toMatchObject({
-      switching: false,
-      writeEnabled: enabled,
-      revision: 3,
-      pendingPermission: null,
-    });
-  },
-);
-
-it('blocks another change until an uncertain permission is reconciled', async () => {
-  const { state, controller } = create();
-  await controller.start(session);
-  state.permission = () => Promise.resolve(fail('UNAVAILABLE'));
-  state.account = () => Promise.resolve(fail('UNAVAILABLE'));
-  expect(await controller.setPermission(false)).toMatchObject({
-    pendingPermission: { enabled: false, expectedRevision: 2 },
-    switching: false,
-  });
-  await controller.setPermission(true);
-  expect(state.permissionRequests).toHaveLength(1);
-  state.account = () => Promise.resolve(ok({ ...account, revision: 3, writeEnabled: false }));
-  expect(await controller.onForeground()).toMatchObject({
-    pendingPermission: null,
-    writeEnabled: false,
-    revision: 3,
-  });
-});
-
-it('ignores a stale conflict read arriving after a newer foreground revision', async () => {
-  const { controller, state } = create();
-  await controller.start(session);
-  const gate = deferred<ApiResult<AccountResponse>>();
-  state.permission = () => Promise.resolve(fail('REVISION_CONFLICT'));
-  state.account = () => gate.promise;
-  const pending = controller.setPermission(true);
-  await Promise.resolve();
-  state.account = () => Promise.resolve(ok({ ...account, revision: 4, writeEnabled: false }));
-  await controller.onForeground();
-  gate.resolve(ok(account));
-  expect(await pending).toMatchObject({ revision: 4, writeEnabled: false, switching: false });
-});
-
-it('keeps a switch in flight across a day change and ignores stale refreshes', async () => {
-  const { controller, state } = create();
-  await controller.start(session);
-  const gate = deferred<ApiResult<PermissionResponse>>();
-  state.permission = () => gate.promise;
-  const pending = controller.setPermission(false);
-  state.account = () => Promise.resolve(ok({ ...account, today: '2026-12-29' }));
-  expect(await controller.onForeground()).toMatchObject({ switching: true, day: '2026-12-29' });
-  gate.resolve(ok({ revision: 3, writeEnabled: false }));
-  expect(await pending).toMatchObject({ switching: false, revision: 3, writeEnabled: false });
-  expect(await controller.retry()).toMatchObject({ revision: 3, writeEnabled: false });
-});
-
-it('does not clear an unknown permission with a refresh started before reconciliation', async () => {
-  const { controller, state } = create();
-  await controller.start(session);
-  const gate = deferred<ApiResult<AccountResponse>>();
-  state.permission = () => Promise.resolve(fail('UNAVAILABLE'));
-  const pending = controller.setPermission(false);
-  state.account = () => gate.promise;
-  const refresh = controller.retry();
-  state.account = () => Promise.resolve(fail('UNAVAILABLE'));
-  expect(await pending).toMatchObject({
-    pendingPermission: { enabled: false, expectedRevision: 2 },
-  });
-  gate.resolve(ok(account));
-  expect(await refresh).toMatchObject({
-    pendingPermission: { enabled: false, expectedRevision: 2 },
-  });
-});
-
-it.each([true, false])(
-  'keeps %s uncertain until the delayed write advances the revision',
-  async (enabled) => {
-    const { controller, state } = create();
-    let current = { ...account, writeEnabled: !enabled };
-    state.account = () => Promise.resolve(ok(current));
-    await controller.start(session);
-    state.permission = () => Promise.resolve(fail('UNAVAILABLE'));
-    const pendingPermission = { enabled, expectedRevision: 2 };
-    const result = await controller.setPermission(enabled);
-    expect(result.permissionMessage).toContain('未确认');
-    expect(result).toMatchObject({ pendingPermission, switching: false });
-    await controller.setPermission(!enabled);
-    expect(await controller.onForeground()).toMatchObject({ pendingPermission });
-    current = { ...current, today: '2026-12-29' };
-    expect(await controller.onForeground()).toMatchObject({
-      pendingPermission,
-      day: current.today,
-    });
-    expect(await controller.retry()).toMatchObject({ pendingPermission });
-    current = { ...current, writeEnabled: enabled, revision: 3 };
-    expect(await controller.onForeground()).toMatchObject({
-      pendingPermission: null,
-      revision: 3,
-      writeEnabled: enabled,
-    });
-    await controller.retryPermission();
-    expect(state.permissionRequests).toStrictEqual([pendingPermission]);
-  },
-);
-
-it.each([true, false])('retries a missing %s write with the original CAS only', async (enabled) => {
-  const { controller, state } = create();
-  state.account = () => Promise.resolve(ok({ ...account, writeEnabled: !enabled }));
-  await controller.start(session);
-  state.permission = () => Promise.resolve(fail('UNAVAILABLE'));
-  await controller.setPermission(enabled);
-  const gate = deferred<ApiResult<PermissionResponse>>();
-  state.permission = () => gate.promise;
-  const retry = controller.retryPermission();
-  expect(await controller.retryPermission()).toMatchObject({ switching: true });
-  gate.resolve(ok({ writeEnabled: enabled, revision: 3 }));
-  expect(await retry).toMatchObject({
-    pendingPermission: null,
-    switching: false,
-    writeEnabled: enabled,
-    revision: 3,
-  });
-  const request = { enabled, expectedRevision: 2 };
-  expect(state.permissionRequests).toStrictEqual([request, request]);
-});
-
-it('resolves to another device’s newer choice without overwriting it on retry', async () => {
-  const { controller, state } = create();
-  await controller.start(session);
-  state.permission = () => Promise.resolve(fail('UNAVAILABLE'));
-  await controller.setPermission(false);
-  const request = { enabled: false, expectedRevision: 2 };
-  expect(await controller.retryPermission()).toMatchObject({
-    pendingPermission: request,
-    switching: false,
-  });
-  state.permission = () => Promise.resolve(fail('REVISION_CONFLICT'));
-  state.account = () => Promise.resolve(ok({ ...account, revision: 4, writeEnabled: true }));
-  expect(await controller.retryPermission()).toMatchObject({
-    pendingPermission: null,
-    revision: 4,
-    writeEnabled: true,
-    switching: false,
-  });
-  await controller.retryPermission();
-  expect(state.permissionRequests).toStrictEqual([request, request, request]);
 });

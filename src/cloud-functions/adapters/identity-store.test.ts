@@ -26,12 +26,9 @@ function fakeApi(result: Result<unknown, ErrorCode>): { api: DataApi; calls: Cal
 const accountSession = {
   accountKey: 'acc_sample',
   zone: 'Asia/Shanghai',
-  writeEnabled: false,
-  revision: 0,
 };
 const storedSession = {
   ...accountSession,
-  issuedRevision: 0,
   expiresAtMs: 1798390000000,
 };
 const summary = {
@@ -66,14 +63,14 @@ it('creates sessions through the atomic RPC and validates its response', async (
     },
   ]);
   expect(
-    await createIdentityStore(fakeApi(err('WRITE_DISABLED')).api).create({
+    await createIdentityStore(fakeApi(err('FORBIDDEN')).api).create({
       appId: 'wx_test_app',
       openid: 'openid-a',
       codeHash: 'code-hash',
       tokenHash: 'token-hash',
       expiresAtIso: '2026-12-28T02:00:00.000Z',
     }),
-  ).toStrictEqual(err('WRITE_DISABLED'));
+  ).toStrictEqual(err('FORBIDDEN'));
   expect(
     await createIdentityStore(fakeApi(ok({})).api).create({
       appId: 'wx_test_app',

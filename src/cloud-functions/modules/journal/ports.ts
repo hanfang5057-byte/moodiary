@@ -5,7 +5,6 @@ import type { Clock, Digest } from '../../ports.js';
 
 export interface AppendRecord {
   readonly accountKey: string;
-  readonly sessionRevision: number;
   readonly operationKey: string;
   readonly requestDigest: string;
   readonly day: string;

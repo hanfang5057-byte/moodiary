@@ -35,8 +35,6 @@ const accountResponse = {
   displayName: null,
   dayCount: 1,
   latestDay: '2026-12-28',
-  writeEnabled: false,
-  revision: 0,
 };
 
 const entry = {
@@ -82,8 +80,6 @@ vi.stubGlobal('wx', {
           expiresAt: '2026-12-28T02:00:00.000Z',
           zone: accountResponse.zone,
           today: accountResponse.today,
-          writeEnabled: false,
-          revision: 0,
         },
       });
       return;

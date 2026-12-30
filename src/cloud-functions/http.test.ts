@@ -55,7 +55,7 @@ it('maps shared error codes to their HTTP status and envelope', async () => {
     error: { code: 'UNAVAILABLE', retryable: true },
     requestId: 'req_1',
   });
-  expect(errorResponse('WRITE_DISABLED', 'req_2').status).toBe(403);
+  expect(errorResponse('FORBIDDEN', 'req_2').status).toBe(403);
 });
 
 it('reads authorization and validates the optional idempotency key', () => {
@@ -105,11 +105,11 @@ it('handles POST JSON success, validation and mapped domain failures', async () 
   expect(invalid.headers.get('X-Request-Id')).toBe(invalidBody.requestId);
 
   const failure = await handlePostJson(context({ body: { value: 'ok' } }), schema, () =>
-    Promise.resolve(err('REVISION_CONFLICT')),
+    Promise.resolve(err('KEY_CONFLICT')),
   );
   expect(failure.status).toBe(409);
   expect(await failure.json()).toMatchObject({
-    error: { code: 'REVISION_CONFLICT', retryable: false },
+    error: { code: 'KEY_CONFLICT', retryable: false },
   });
 
   const success = await handlePostJson(

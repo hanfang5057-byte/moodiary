@@ -18,10 +18,8 @@ import {
   wxPositionStore,
   type ReadingPosition,
 } from '../../reader/position.js';
-import { wxPermissionStore } from '../../reader/permission-store.js';
 import { TodayController } from '../../reader/today-controller.js';
 
-const PERMISSION_BAR_HEIGHT = 56;
 const MIN_READER_HEIGHT = 160;
 const DAY_HEADER_HEIGHT = 84;
 const POLL_INTERVAL_MS = 15_000;
@@ -173,7 +171,6 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
   const session = opened.value;
   const source = new TodayController({
     api,
-    permissions: wxPermissionStore,
     positions: wxPositionStore,
   });
   controller = source;
@@ -264,25 +261,6 @@ function resetPageState(): void {
   stopPolling();
 }
 
-async function changePermission(page: TodayPageInstance, enabled?: boolean) {
-  const request = beginControllerRequest();
-  if (request === null) {
-    return;
-  }
-  const state = request.controller.getState();
-  if (state.switching) {
-    page.setData({ view: { ...state } });
-    return;
-  }
-  const pending =
-    enabled === undefined
-      ? request.controller.retryPermission()
-      : request.controller.setPermission(enabled);
-  page.setData({ view: request.controller.getState() });
-  const next = await pending;
-  await applyRequestResult(page, request, next);
-}
-
 Page({
   data: {
     view: initialTodayState(),
@@ -300,7 +278,7 @@ Page({
   async onLoad() {
     const layout = readPageShellLayout();
     this.setData({
-      scrollHeight: Math.max(MIN_READER_HEIGHT, layout.contentHeight - PERMISSION_BAR_HEIGHT),
+      scrollHeight: Math.max(MIN_READER_HEIGHT, layout.contentHeight),
     });
     await bootstrap(this);
   },
@@ -396,11 +374,5 @@ Page({
     }
     const state = await request.controller.refreshNew();
     await applyRequestResult(this, request, state);
-  },
-  async onPermissionChange(event: { readonly detail: { readonly value: boolean } }) {
-    await changePermission(this, event.detail.value);
-  },
-  async onPermissionRetry() {
-    await changePermission(this);
   },
 });

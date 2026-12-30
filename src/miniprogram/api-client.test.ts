@@ -71,17 +71,6 @@ it('covers every P1 endpoint with the shared contract fixtures', async () => {
   });
   expect(lastRequest?.data).toBeUndefined();
 
-  success(200, fixtures.permissionResponse);
-  expect(await client.setPermission(fixtures.permissionRequest)).toStrictEqual({
-    ok: true,
-    value: fixtures.permissionResponse,
-  });
-  expect(lastRequest).toMatchObject({
-    url: 'https://example.test/api/v1/permission',
-    method: 'POST',
-  });
-  expect(requestBody()).toStrictEqual(fixtures.permissionRequest);
-
   success(201, fixtures.appendResponse);
   expect(await client.appendEntry(fixtures.appendRequest, 'op-1')).toStrictEqual({
     ok: true,
@@ -135,10 +124,10 @@ it('covers every P1 endpoint with the shared contract fixtures', async () => {
 it('maps error envelopes, malformed responses and network failures', async () => {
   const client = createApiClient({ baseUrl: 'https://example.test' });
 
-  success(403, fixtures.errors.writeDisabled);
+  success(403, fixtures.errors.forbidden);
   expect(await client.readAccount()).toStrictEqual({
     ok: false,
-    error: { code: 'WRITE_DISABLED', retryable: false, requestId: 'req_1' },
+    error: { code: 'FORBIDDEN', retryable: false, requestId: 'req_1' },
   });
 
   success(503, { unexpected: true });

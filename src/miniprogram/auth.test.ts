@@ -8,8 +8,6 @@ const session: SessionResponse = {
   accountKey: '11111111-1111-4111-8111-111111111111',
   zone: 'Asia/Shanghai',
   today: '2026-12-28',
-  writeEnabled: false,
-  revision: 0,
 };
 
 function api(received: SessionRequest[]): SessionApi {

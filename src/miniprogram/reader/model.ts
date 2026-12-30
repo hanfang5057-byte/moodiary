@@ -1,4 +1,3 @@
-import type { AccountResponse, PermissionRequest } from '../../shared/contracts/identity.js';
 import type { Entry } from '../../shared/contracts/journal.js';
 import type { DayChangesResponse, DayReadResponse } from '../../shared/contracts/reading.js';
 import type { ApiFailure } from '../api-client.js';
@@ -27,12 +26,6 @@ export interface TodayState {
   readonly refreshing: boolean;
   readonly scrollTarget: ScrollTarget | null;
   readonly scrollNonce: number;
-  readonly writeEnabled: boolean;
-  readonly revision: number;
-  readonly permissionStorageError: boolean;
-  readonly pendingPermission: PermissionRequest | null;
-  readonly switching: boolean;
-  readonly permissionMessage: string;
   readonly authExpired: boolean;
 }
 
@@ -54,12 +47,6 @@ export function initialTodayState(): TodayState {
     refreshing: false,
     scrollTarget: null,
     scrollNonce: 0,
-    writeEnabled: false,
-    revision: 0,
-    permissionStorageError: false,
-    pendingPermission: null,
-    switching: false,
-    permissionMessage: '',
     authExpired: false,
   };
 }
@@ -78,9 +65,7 @@ export function failureMessage(failure: ApiFailure): string {
     case 'NOT_FOUND':
       return '没有找到这一天的记录。';
     case 'INVALID_INPUT':
-    case 'WRITE_DISABLED':
     case 'KEY_CONFLICT':
-    case 'REVISION_CONFLICT':
     case 'EXPIRED':
     case 'TOO_LARGE':
     case 'UNSUPPORTED_TYPE':
@@ -243,49 +228,11 @@ export function beginRefresh(state: TodayState): TodayState {
   return { ...state, refreshing: true, pageError: '' };
 }
 
-export function applyAccount(state: TodayState, account: AccountResponse): TodayState {
-  if (state.pendingPermission && account.revision <= state.pendingPermission.expectedRevision)
-    return state;
-  return {
-    ...state,
-    pendingPermission: null,
-    permissionMessage:
-      state.pendingPermission !== null || account.revision > state.revision
-        ? ''
-        : state.permissionMessage,
-    writeEnabled: account.writeEnabled,
-    revision: account.revision,
-  };
-}
-
 export function sessionExpired(state: TodayState): TodayState {
   return {
     ...blockedState('会话已过期，请重新进入并授权。'),
     day: state.day,
     authExpired: true,
-  };
-}
-
-export function permissionBegin(state: TodayState): TodayState {
-  return { ...state, switching: true, permissionMessage: '' };
-}
-
-export function permissionFailure(state: TodayState, message: string): TodayState {
-  return { ...state, switching: false, permissionMessage: message };
-}
-
-export function permissionSucceeded(
-  state: TodayState,
-  writeEnabled: boolean,
-  revision: number,
-): TodayState {
-  return {
-    ...state,
-    switching: false,
-    pendingPermission: null,
-    writeEnabled,
-    revision,
-    permissionMessage: writeEnabled ? '已开启小微代记。' : '已关闭小微代记，历史记录保留。',
   };
 }
 

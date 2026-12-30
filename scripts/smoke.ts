@@ -180,10 +180,10 @@ for (const expected of expectedSkills) {
 }
 assert.ok(existsSync('dist/makers/cloud-functions/api/p0/identity.js'));
 assert.ok(existsSync('dist/makers/cloud-functions/api/p0/transaction.js'));
+assert.equal(existsSync('dist/makers/cloud-functions/api/v1/permission.js'), false);
 for (const route of [
   'v1/session.js',
   'v1/account.js',
-  'v1/permission.js',
   'v1/entries/append.js',
   'v1/days/month.js',
   'v1/days/read.js',

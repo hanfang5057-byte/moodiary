@@ -1,18 +1,18 @@
 # P1 基础设施与契约验证记录
 
-以下为 0001–0002 的历史部署证据。P2 已统一会话，旧部署未覆盖 0003，当前行为见 [P2 验证](p2-verification.md)。
+本页保留 P1 的隔离环境验证证据。历史部署使用当时的 0001–0002，未验证当前的 0004 或新版云函数。当前流程见 [P2 验证](p2-verification.md)。
 
 ## 交付内容
 
-| 范围         | 交付物                                                                                                                                                                     | 位置                                                                                                                               |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| 共享契约     | 错误码、HTTP 状态与重试策略；日期、时间、版本和排序规则；会话、账户、授权、追加、日历、按日读取、变化与搜索 Schema；三端共用样例                                           | `src/shared/errors.ts`、`src/shared/datetime.ts`、`src/shared/contracts/`、`src/shared/fixtures/p1.json`                           |
-| 数据库迁移   | 账户、登录码消费、会话、授权确认消费、`entries`、`media`、`receipts`；RLS 与权限收紧；会话、授权、追加、日历、窗口、变化和搜索原子函数；已应用到 EdgeOne Makers PostgreSQL | `src/db/migrations/0002_p1_core.sql`                                                                                               |
-| 服务端模块   | `identity`、`consent`、`journal`、`reading` 用例与最小端口                                                                                                                 | `src/cloud-functions/modules/`                                                                                                     |
-| 服务端适配器 | 微信登录交换、Makers Data API RPC、令牌/摘要、HMAC 游标、系统时钟                                                                                                          | `src/cloud-functions/adapters/`                                                                                                    |
-| HTTP 接口    | `session`、`GET account`、`permission`、`entries/append`、`days/month`、`days/read`、`days/changes`、`search`                                                              | `src/cloud-functions/api/v1/`                                                                                                      |
-| 读端基础     | Skyline 页面外壳、胶囊与安全区布局、视觉变量与四档字号、共享 Schema HTTP 客户端                                                                                            | `src/miniprogram/components/page-shell/`、`src/miniprogram/layout.ts`、`src/miniprogram/theme.ts`、`src/miniprogram/api-client.ts` |
-| Skill 契约   | 追加请求校验与服务端失败映射；P2 已注册 `append_entry`                                                                                                                     | `src/miniprogram/skills/journal/contract.ts`                                                                                       |
+| 范围         | 交付物                                                                                                                     | 位置                                                                                                                               |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| 共享契约     | 错误码、HTTP 状态与重试策略；日期、时间、版本和排序规则；会话、账户、追加、日历、按日读取、变化与搜索 Schema；三端共用样例 | `src/shared/errors.ts`、`src/shared/datetime.ts`、`src/shared/contracts/`、`src/shared/fixtures/p1.json`                           |
+| 数据库迁移   | 账户、登录码、会话、日记、媒体与回执，行级安全与 RPC 权限                                                                  | `src/db/migrations/`                                                                                                               |
+| 服务端模块   | `identity`、`journal`、`reading` 用例与最小端口                                                                            | `src/cloud-functions/modules/`                                                                                                     |
+| 服务端适配器 | 微信登录交换、Makers Data API RPC、令牌/摘要、HMAC 游标、系统时钟                                                          | `src/cloud-functions/adapters/`                                                                                                    |
+| HTTP 接口    | `session`、`GET account`、`entries/append`、`days/month`、`days/read`、`days/changes`、`search`                            | `src/cloud-functions/api/v1/`                                                                                                      |
+| 读端基础     | Skyline 页面外壳、胶囊与安全区布局、视觉变量与四档字号、共享 Schema HTTP 客户端                                            | `src/miniprogram/components/page-shell/`、`src/miniprogram/layout.ts`、`src/miniprogram/theme.ts`、`src/miniprogram/api-client.ts` |
+| Skill 契约   | 追加请求校验与服务端失败映射；P2 已注册 `append_entry`                                                                     | `src/miniprogram/skills/journal/contract.ts`                                                                                       |
 
 ### 已冻结的契约约定
 
@@ -21,16 +21,13 @@
 - `day` 为真实公历 `YYYY-MM-DD`，`time` 为 `HH:mm` 或 `null`；阅读顺序为已知时间升序、未知时间最后、同刻按提交序号升序；搜索按日期降序、日内阅读顺序逆序。
 - 追加日期不得晚于账户时区下的今天；正文去首尾空白后为 1–5000 个 Unicode 码点，媒体 0–9 个且不可重复；幂等键必填并限制 1–128 个码点。相同键相同规范化输入返回原回执，不同输入返回 `KEY_CONFLICT`。
 - 游标使用 HMAC 签名，绑定账户、筛选条件、方向、快照版本和最后排序键；搜索条件只保存密钥哈希，不暴露原文。锚点定位必须包含目标，目标不存在返回 `NOT_FOUND`。
-- 追加事务核对会话签发时的修订号，撤销后重新授权也不会使旧会话恢复追加能力。
 - 媒体校验在追加事务内完成：非本人、不存在或不是合法服务端 ID 格式的媒体返回 `NOT_FOUND`，过期返回 `EXPIRED`，操作键不一致或已绑定返回 `KEY_CONFLICT`；失败不产生日记或部分绑定。空日携带 `anchorId` 返回 `NOT_FOUND`。共享样例中的账户、条目与媒体标识均为 UUID，可直接传给真实 SQL 函数。
 
 ## 本地验证证据
 
 - `vp run verify`：格式、Lint、类型检查、架构、忽略指令检查、测试与每文件 100% 覆盖率、构建和产物冒烟全部通过。测试覆盖共享契约样例、服务端模块、适配器、HTTP 接口、读端客户端、页面外壳与 Skill 契约映射。
 - `vp run verify:guardrails`：35/35 个反向探针通过，合法代码未被误拦截。
-- `vp run test:mutation`：共享规则与业务服务变异分数 98.48%（582/591 杀死，阈值 95），服务端四个模块均为 100%；剩余 9 个存活为日期比较与月份格式校验中的等价分支。
-- 构建产物冒烟确认独立页面、P1 页面外壳组件与脚本、八个 `/api/v1` 云函数入口以及两份 SQL 迁移均进入产物，且不含测试文件或 TypeScript 源文件。
-- 真实 EdgeOne Makers PostgreSQL 验证：在工作空间创建 `little_days` 数据库（`ap-guangzhou`），通过 `makers db sql` 应用 `0001_p0_tx_probe.sql` 与 `0002_p1_core.sql` 并重复应用成功；随后通过 Makers Data API 以服务密钥调用真实 RPC，验证登录码单次消费与失败回滚、会话查询、授权开启/关闭/重开与修订号冲突、确认凭据重复消费拒绝、追加未来日期拒绝、共享 UUID 样例通过真实追加函数、幂等重放与键冲突、同文新键两条记录、未知时间排序、窗口前后游标、空日锚点 `NOT_FOUND`、日历、变化、搜索分页、跨账户媒体与读取拒绝、媒体过期与已绑定拒绝。另验证公开密钥和服务密钥直接访问个人表均被拒绝、公开密钥不能执行受控 RPC。验证结束后已清理全部测试行与临时探针函数，核心表计数归零。
+- 真实 EdgeOne Makers PostgreSQL 验证：在工作空间创建 `little_days` 数据库（`ap-guangzhou`），通过 `makers db sql` 应用 `0001_p0_tx_probe.sql` 与 `0002_p1_core.sql` 并重复应用成功；随后通过 Makers Data API 以服务密钥调用真实 RPC，验证登录码单次消费与失败回滚、会话查询、追加未来日期拒绝、共享 UUID 样例通过真实追加函数、幂等重放与键冲突、同文新键两条记录、未知时间排序、窗口前后游标、空日锚点 `NOT_FOUND`、日历、变化、搜索分页、跨账户媒体与读取拒绝、媒体过期与已绑定拒绝。另验证公开密钥和服务密钥直接访问个人表均被拒绝、公开密钥不能执行受控 RPC。验证结束后已清理全部测试行与临时探针函数，核心表计数归零。
 - EdgeOne SQL 网关约束：网关对函数体内的 CTE、子查询、PL/pgSQL `INSERT`/`SELECT INTO` 以及部分表达式组合返回 HTTP 566。迁移使用受控的 `p1_helper_*` SQL 函数与循环实现等价事务语义，避免在函数体使用上述写法；helper 函数执行权限已从所有 API 角色撤销，仅由 `SECURITY DEFINER` 业务函数调用。
 - EdgeOne Makers 项目 `little-days` 已绑定数据库 `little_days`，别名 `MY_PG`。当时以占位微信密钥部署 P1 云函数，验证了健康检查和路由。
 - 开发者工具模拟器（Pixel 9 Android，微信 8.0.81，基础库 3.18.1）：重新编译后 `pages/diag/index` 与 `components/page-shell/index` 的 WXML、WXSS 编译通过；打开诊断页可见自定义导航、返回入口、右上胶囊避让、底部安全区与纸面/绿色主题变量。截图：[P1 导航外壳模拟器结果](p1-evidence/diag-shell.jpg)。这只是模拟器结果，不是双端真机验收。

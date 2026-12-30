@@ -7,9 +7,7 @@
     "expiresAt": "2026-12-28T02:00:00.000Z",
     "accountKey": "11111111-1111-4111-8111-111111111111",
     "zone": "Asia/Shanghai",
-    "today": "2026-12-28",
-    "writeEnabled": false,
-    "revision": 0
+    "today": "2026-12-28"
   },
   "sessionWriterRequest": {
     "code": "writer-login-code"
@@ -19,26 +17,14 @@
     "expiresAt": "2026-12-28T01:00:00.000Z",
     "accountKey": "11111111-1111-4111-8111-111111111111",
     "zone": "Asia/Shanghai",
-    "today": "2026-12-28",
-    "writeEnabled": true,
-    "revision": 2
+    "today": "2026-12-28"
   },
   "accountResponse": {
     "today": "2026-12-28",
     "zone": "Asia/Shanghai",
     "displayName": null,
     "dayCount": 2,
-    "latestDay": "2026-12-27",
-    "writeEnabled": true,
-    "revision": 2
-  },
-  "permissionRequest": {
-    "enabled": false,
-    "expectedRevision": 2
-  },
-  "permissionResponse": {
-    "writeEnabled": false,
-    "revision": 3
+    "latestDay": "2026-12-27"
   },
   "appendRequest": {
     "day": "2026-12-26",
@@ -125,9 +111,9 @@
     "next": null
   },
   "errors": {
-    "writeDisabled": {
+    "forbidden": {
       "error": {
-        "code": "WRITE_DISABLED",
+        "code": "FORBIDDEN",
         "retryable": false
       },
       "requestId": "req_1"
@@ -139,19 +125,19 @@
       },
       "requestId": "req_2"
     },
-    "revisionConflict": {
-      "error": {
-        "code": "REVISION_CONFLICT",
-        "retryable": false
-      },
-      "requestId": "req_3"
-    },
     "unavailable": {
       "error": {
         "code": "UNAVAILABLE",
         "retryable": true
       },
       "requestId": "req_4"
+    },
+    "keyConflict": {
+      "error": {
+        "code": "KEY_CONFLICT",
+        "retryable": false
+      },
+      "requestId": "req_3"
     }
   }
 }

@@ -36,8 +36,6 @@ function baseDeps(overrides: Partial<IdentityDeps> = {}): IdentityDeps {
           ok({
             accountKey: 'acc_sample',
             zone: 'Asia/Shanghai',
-            writeEnabled: false,
-            revision: 0,
           }),
         ),
       lookup: () => resolved(ok(null)),
@@ -47,8 +45,6 @@ function baseDeps(overrides: Partial<IdentityDeps> = {}): IdentityDeps {
             accountKey: 'acc_sample',
             zone: 'Asia/Shanghai',
             displayName: null,
-            writeEnabled: false,
-            revision: 0,
             dayCount: 0,
             latestDay: null,
           }),
@@ -86,8 +82,6 @@ it('creates a session only after WeChat code exchange succeeds', async () => {
           ok({
             accountKey: 'acc_sample',
             zone: 'Asia/Shanghai',
-            writeEnabled: false,
-            revision: 0,
           }),
         );
       },
@@ -103,8 +97,6 @@ it('creates a session only after WeChat code exchange succeeds', async () => {
       accountKey: 'acc_sample',
       zone: 'Asia/Shanghai',
       today: '2026-12-28',
-      writeEnabled: false,
-      revision: 0,
     }),
   );
   expect(order).toStrictEqual(['code:reader-login-code']);
@@ -141,14 +133,14 @@ it('propagates WeChat exchange and store failures without issuing a token', asyn
     baseDeps({
       tokens,
       sessions: {
-        create: () => resolved(err('WRITE_DISABLED')),
+        create: () => resolved(err('FORBIDDEN')),
         lookup: () => resolved(ok(null)),
         summary: () => resolved(err('UNAVAILABLE')),
       },
     }),
     sessionRequest,
   );
-  expect(storeFailure).toStrictEqual(err('WRITE_DISABLED'));
+  expect(storeFailure).toStrictEqual(err('FORBIDDEN'));
   expect(issued).toBe(true);
 });
 
@@ -165,9 +157,6 @@ function storedSession(overrides: Partial<StoredSession> = {}): StoredSession {
   return {
     accountKey: 'acc_sample',
     zone: 'Asia/Shanghai',
-    writeEnabled: true,
-    revision: 2,
-    issuedRevision: 2,
     expiresAtMs: now + 1,
     ...overrides,
   };
@@ -199,9 +188,6 @@ it('authenticates a live session and rejects missing, unknown and expired tokens
     ok({
       accountKey: 'acc_sample',
       zone: 'Asia/Shanghai',
-      writeEnabled: true,
-      revision: 2,
-      issuedRevision: 2,
     }),
   );
   expect(hashes).toStrictEqual(['abc']);
@@ -234,9 +220,6 @@ it('returns the account summary with today derived from the account zone', async
   const principal: Principal = {
     accountKey: 'acc_sample',
     zone: 'Asia/Shanghai',
-    writeEnabled: false,
-    revision: 0,
-    issuedRevision: 0,
   };
   const deps = baseDeps();
   expect(await readAccountSummary(deps, principal)).toStrictEqual(
@@ -246,8 +229,6 @@ it('returns the account summary with today derived from the account zone', async
       displayName: null,
       dayCount: 0,
       latestDay: null,
-      writeEnabled: false,
-      revision: 0,
     }),
   );
   expect(

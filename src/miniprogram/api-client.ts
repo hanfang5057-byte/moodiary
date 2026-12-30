@@ -4,16 +4,10 @@ import type { AppendEntryRequest, AppendEntryResponse } from '../shared/contract
 import { appendEntryResponseSchema } from '../shared/contracts/journal.js';
 import type {
   AccountResponse,
-  PermissionRequest,
-  PermissionResponse,
   SessionRequest,
   SessionResponse,
 } from '../shared/contracts/identity.js';
-import {
-  accountResponseSchema,
-  permissionResponseSchema,
-  sessionResponseSchema,
-} from '../shared/contracts/identity.js';
+import { accountResponseSchema, sessionResponseSchema } from '../shared/contracts/identity.js';
 import type {
   DayChangesRequest,
   DayChangesResponse,
@@ -120,7 +114,6 @@ export interface ApiClient {
   setToken(token: string): void;
   createSession(input: SessionRequest): Promise<ApiResult<SessionResponse>>;
   readAccount(): Promise<ApiResult<AccountResponse>>;
-  setPermission(input: PermissionRequest): Promise<ApiResult<PermissionResponse>>;
   appendEntry(
     input: AppendEntryRequest,
     operationKey: string,
@@ -160,8 +153,6 @@ export function createApiClient(options: { readonly baseUrl: string }): ApiClien
     },
     createSession: (input) => request(sessionResponseSchema, 'POST', '/api/v1/session', input),
     readAccount: () => request(accountResponseSchema, 'GET', '/api/v1/account'),
-    setPermission: (input) =>
-      request(permissionResponseSchema, 'POST', '/api/v1/permission', input),
     appendEntry: (input, operationKey) =>
       request(appendEntryResponseSchema, 'POST', '/api/v1/entries/append', input, operationKey),
     readMonth: (input) => request(monthResponseSchema, 'POST', '/api/v1/days/month', input),

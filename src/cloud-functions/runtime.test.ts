@@ -39,7 +39,6 @@ it('builds all P1 use cases from environment configuration', async () => {
     'readDayChanges',
     'readMonth',
     'searchEntries',
-    'setPermission',
   ]);
   expect(
     await runtime.value.createSession({

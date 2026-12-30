@@ -1,9 +1,7 @@
 import { expect, it } from 'vite-plus/test';
-import type { AccountResponse } from '../../shared/contracts/identity.js';
 import type { Entry } from '../../shared/contracts/journal.js';
 import type { DayReadResponse } from '../../shared/contracts/reading.js';
 import {
-  applyAccount,
   applyChanges,
   applyNewer,
   applyOlder,
@@ -18,9 +16,6 @@ import {
   loadedState,
   loadingState,
   pageFailure,
-  permissionBegin,
-  permissionFailure,
-  permissionSucceeded,
   sessionExpired,
   todayNavigationTitle,
 } from './model.js';
@@ -45,16 +40,6 @@ const response = (
   after: null,
   ...overrides,
 });
-
-const account: AccountResponse = {
-  today: '2026-12-28',
-  zone: 'Asia/Shanghai',
-  displayName: null,
-  dayCount: 1,
-  latestDay: '2026-12-28',
-  writeEnabled: true,
-  revision: 2,
-};
 
 const failure = (code: Parameters<typeof failureMessage>[0]['code']) => ({
   code,
@@ -176,28 +161,6 @@ it('tracks new records against the reading snapshot and resets after refresh', (
     refreshing: false,
     scrollTarget: { entryId: 'e2', offset: 0 },
   });
-});
-
-it('applies account and permission state while keeping failed switches rolled back', () => {
-  const state = loadedState(initialTodayState(), response([entry('e1')]));
-  expect(applyAccount(state, account)).toMatchObject({
-    writeEnabled: true,
-    revision: 2,
-  });
-  const switching = permissionBegin({ ...state, writeEnabled: true, revision: 2 });
-  expect(switching.switching).toBe(true);
-  expect(permissionFailure(switching, '失败')).toMatchObject({
-    switching: false,
-    writeEnabled: true,
-    revision: 2,
-    permissionMessage: '失败',
-  });
-  expect(permissionSucceeded(switching, true, 3)).toMatchObject({
-    writeEnabled: true,
-    revision: 3,
-    switching: false,
-  });
-  expect(permissionSucceeded(switching, false, 3).permissionMessage).toContain('历史记录保留');
 });
 
 it('clears private entries when the session expires', () => {

@@ -23,7 +23,6 @@ function fakeApi(result: Result<unknown, ErrorCode>): {
 
 const record = {
   accountKey: 'acc_sample',
-  sessionRevision: 2,
   operationKey: 'op-1',
   requestDigest: 'digest',
   day: '2026-12-26',
@@ -41,7 +40,6 @@ it('appends through the idempotent RPC and validates the receipt', async () => {
       name: 'p1_append',
       args: {
         p_account_id: 'acc_sample',
-        p_session_revision: 2,
         p_operation_key: 'op-1',
         p_request_digest: 'digest',
         p_day: '2026-12-26',

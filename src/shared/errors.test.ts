@@ -21,9 +21,7 @@ it('maps every error code to its documented status and retry policy', () => {
     INVALID_INPUT: [400, false],
     SESSION_EXPIRED: [401, false],
     FORBIDDEN: [403, false],
-    WRITE_DISABLED: [403, false],
     NOT_FOUND: [404, false],
-    REVISION_CONFLICT: [409, false],
     KEY_CONFLICT: [409, false],
     CURSOR_STALE: [409, false],
     EXPIRED: [410, false],
@@ -59,7 +57,7 @@ it('builds and validates the shared error envelope', () => {
   });
   expect(
     errorResponseSchema.safeParse({
-      error: { code: 'WRITE_DISABLED', retryable: false },
+      error: { code: 'FORBIDDEN', retryable: false },
       requestId: '',
     }).success,
   ).toBe(false);
@@ -71,7 +69,7 @@ it('builds and validates the shared error envelope', () => {
   ).toBe(false);
   expect(
     errorResponseSchema.safeParse({
-      error: { code: 'WRITE_DISABLED', retryable: false },
+      error: { code: 'FORBIDDEN', retryable: false },
       requestId: 'req_1',
       extra: true,
     }).success,

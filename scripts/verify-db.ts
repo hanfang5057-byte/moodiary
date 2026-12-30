@@ -9,16 +9,14 @@ const directory = 'src/db/migrations';
 const migrations = readdirSync(directory)
   .filter((file) => file.endsWith('.sql'))
   .toSorted();
-const upgrade = migrations.indexOf('0003_user_sessions.sql');
+const upgrade = migrations.indexOf('0004_account_sessions.sql');
 assert.ok(upgrade > 0);
 const scripts = migrations.map((file) => readFileSync(directory + '/' + file, 'utf8'));
 const roles = 'create role anon; create role authenticated; create role service_role;';
 const login = (user: string) =>
   `select p1_session_create('test','${user}','code-${user}','${user}',now()+interval '1 hour')->>'accountKey' as id`;
-const toggle = (id: string, rev: number, enabled: boolean) =>
-  `select p1_permission_set('${id}',${enabled},${rev})`;
-const append = (id: string, rev: number, key: string) =>
-  `select p1_append('${id}',${rev},'${key}','digest','2026-12-28',null,'same','2026-12-28T00:00:00Z','{}') as receipt`;
+const append = (id: string, key: string) =>
+  `select p1_append('${id}','${key}','digest','2026-12-28',null,'same','2026-12-28T00:00:00Z','{}') as receipt`;
 
 const db = new PGlite();
 async function scalar(sql: string) {
@@ -50,20 +48,17 @@ let hold = false;
 let committed = '';
 async function request(options: Request) {
   const account = (
-    await db.query<{ session: { accountKey: string; revision: number; writeEnabled: boolean } }>(
-      'select p1_session_lookup($1) as session',
-      [user],
-    )
+    await db.query<{ session: { accountKey: string } }>('select p1_session_lookup($1) as session', [
+      user,
+    ])
   ).rows[0]?.session;
   assert.ok(account);
   if (options.url.endsWith('/session')) {
-    const { accountKey, revision, writeEnabled } = account;
+    const { accountKey } = account;
     options.success({
       statusCode: 200,
       data: {
         accountKey,
-        revision,
-        writeEnabled,
         token: user,
         zone: 'Asia/Shanghai',
         today: payload.day,
@@ -75,26 +70,15 @@ async function request(options: Request) {
   assert.ok(options.url.endsWith('/entries/append'));
   const key = options.header['Idempotency-Key'];
   assert.ok(key && /^op_[0-9a-f]{32}$/.test(key));
-  try {
-    const data = (
-      await db.query<{ receipt: { entryId: string } }>(
-        append(account.accountKey, account.revision, key),
-      )
-    ).rows[0]?.receipt;
-    assert.ok(data);
-    committed = data.entryId;
-    if (hold) {
-      hold = false;
-      delayed = () => options.success({ statusCode: 201, data });
-    } else if (loseResponse) options.fail({ errMsg: 'timeout' });
-    else options.success({ statusCode: 201, data });
-  } catch (error) {
-    assert.match(String(error), /WRITE_DISABLED/);
-    options.success({
-      statusCode: 403,
-      data: { error: { code: 'WRITE_DISABLED', retryable: false }, requestId: 'denied' },
-    });
-  }
+  const data = (await db.query<{ receipt: { entryId: string } }>(append(account.accountKey, key)))
+    .rows[0]?.receipt;
+  assert.ok(data);
+  committed = data.entryId;
+  if (hold) {
+    hold = false;
+    delayed = () => options.success({ statusCode: 201, data });
+  } else if (loseResponse) options.fail({ errMsg: 'timeout' });
+  else options.success({ statusCode: 201, data });
 }
 function restart() {
   const client: {
@@ -122,12 +106,27 @@ function restart() {
 try {
   await db.exec(roles);
   for (const sql of scripts.slice(0, upgrade)) await db.exec(sql);
+  // Simulate a previously deployed scoped session, including a disabled account.
+  await db.exec(`
+    alter table accounts add column write_enabled boolean default false, add column revision integer default 0;
+    alter table sessions add column scope text, add column issued_revision integer default 0;
+  `);
   const legacy = await scalar(
-    "select p1_session_create('test','a','old','legacy','reader',now()+interval '1 hour')->>'accountKey' as id",
+    "insert into accounts(app_id,openid) values ('test','a') returning id",
+  );
+  await db.query(
+    "insert into sessions(token_hash,account_id,scope,expires_at) values ('legacy',$1,'reader',now()+interval '1 hour')",
+    [legacy],
   );
   for (const sql of scripts.slice(upgrade)) await db.exec(sql);
   const a = await scalar(login('a'));
   assert.equal(a, legacy);
+  assert.equal(
+    await scalar(
+      "select count(*)::text as id from information_schema.columns where table_schema='public' and table_name in ('accounts','sessions') and column_name in ('scope','issued_revision','revision','write_enabled')",
+    ),
+    '0',
+  );
   const b = await scalar(login('b'));
   assert.notEqual(a, b);
   for (const sql of scripts) await db.exec(sql);
@@ -144,32 +143,19 @@ try {
     for (const sql of [
       "select p1_session_lookup('a')",
       'select * from entries',
-      append(a, 1, 'x'),
-      toggle(a, 0, true),
+      append(a, 'x'),
+      login('anonymous'),
     ])
       await assert.rejects(db.query(sql), /permission denied/);
     await db.exec('reset role');
   }
   await db.exec('set role service_role');
-  const casOwner = await scalar(login('cas'));
-  // A delayed request and an explicit retry cannot both commit at the same revision.
-  for (const [revision, enabled] of [
-    [0, true],
-    [1, false],
-  ] as const) {
-    const sql = toggle(casOwner, revision, enabled);
-    await db.query(sql);
-    await assert.rejects(db.query(sql), /REVISION_CONFLICT/);
-  }
-  await db.query(toggle(a, 0, true));
-  await db.query(toggle(b, 0, true));
   let submit = restart();
   loseResponse = true;
   const first = (await submit()).retryKey;
   assert.ok(first && committed);
   const receipt = committed;
   loseResponse = false;
-  await db.query(toggle(a, 1, false));
   user = 'b';
   const other = await submit();
   assert.ok(other.entryId && other.entryId !== receipt);
@@ -179,11 +165,6 @@ try {
     /NOT_FOUND/,
   );
   user = 'a';
-  const denied = await submit(first);
-  assert.equal(denied.code, 'WRITE_DISABLED');
-  assert.equal(denied.retryKey, first);
-  await db.query(toggle(a, 2, true));
-  await assert.rejects(db.query(append(a, 1, first)), /FORBIDDEN/);
   submit = restart();
   assert.equal((await submit(first)).entryId, receipt);
   async function counts(expected: number) {
@@ -242,24 +223,24 @@ if (process.env.LITTLE_DAYS_CI_POSTGRES === '1') {
     const account = await writer.unsafe<{ id: string }[]>(login('lock'));
     const owner = account[0]?.id;
     assert.ok(owner);
-    await writer.unsafe(toggle(owner, 0, true));
     await rival.unsafe("set lock_timeout='250ms'");
-    for (const [first, second] of [
-      [append(owner, 1, 'one'), toggle(owner, 1, false)],
-      [toggle(owner, 3, false), append(owner, 3, 'two')],
-    ] as const) {
-      await writer.begin(async (tx) => {
-        await tx.unsafe(first);
-        await assert.rejects(rival.unsafe(second), { code: '55P03' });
-      });
-      if (first.includes('p1_append')) {
-        await rival.unsafe(second);
-        await writer.unsafe(toggle(owner, 2, true));
-      } else await assert.rejects(rival.unsafe(second), /WRITE_DISABLED/);
-    }
+    const first = append(owner, 'one');
+    const second = append(owner, 'two');
+    await writer.begin(async (tx) => {
+      await tx.unsafe(first);
+      await assert.rejects(rival.unsafe(first), { code: '55P03' });
+      await assert.rejects(rival.unsafe(second), { code: '55P03' });
+    });
+    const receipt = await rival.unsafe(first);
+    assert.deepEqual(receipt[0]?.receipt, (await writer.unsafe(first))[0]?.receipt);
+    await rival.unsafe(second);
     for (const table of ['entries', 'receipts'])
-      assert.equal((await writer.unsafe('select count(*)::int as n from ' + table))[0]?.n, 1);
-    process.stdout.write('PostgreSQL append/revoke locks passed in both orders');
+      assert.equal((await writer.unsafe('select count(*)::int as n from ' + table))[0]?.n, 2);
+    assert.equal(
+      (await writer.unsafe('select count(distinct seq)::int as n from entries'))[0]?.n,
+      2,
+    );
+    process.stdout.write('PostgreSQL concurrent replay and independent append passed\n');
   } finally {
     await Promise.all([writer.end(), rival.end()]);
   }

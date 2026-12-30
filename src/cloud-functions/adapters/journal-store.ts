@@ -12,7 +12,6 @@ export function createJournalStore(api: DataApi): JournalStore {
       }
       const result = await api.rpc('p1_append', {
         p_account_id: input.accountKey,
-        p_session_revision: input.sessionRevision,
         p_operation_key: input.operationKey,
         p_request_digest: input.requestDigest,
         p_day: input.day,

@@ -15,8 +15,6 @@ export const sessionResponseSchema = z.strictObject({
   accountKey: opaqueIdSchema,
   zone: z.string().min(1).max(64),
   today: daySchema,
-  writeEnabled: z.boolean(),
-  revision: z.number().int().nonnegative(),
 });
 
 export type SessionResponse = z.infer<typeof sessionResponseSchema>;
@@ -27,22 +25,6 @@ export const accountResponseSchema = z.strictObject({
   displayName: z.string().max(128).nullable(),
   dayCount: z.number().int().nonnegative(),
   latestDay: daySchema.nullable(),
-  writeEnabled: z.boolean(),
-  revision: z.number().int().nonnegative(),
 });
 
 export type AccountResponse = z.infer<typeof accountResponseSchema>;
-
-export const permissionRequestSchema = z.strictObject({
-  enabled: z.boolean(),
-  expectedRevision: z.number().int().nonnegative(),
-});
-
-export type PermissionRequest = z.infer<typeof permissionRequestSchema>;
-
-export const permissionResponseSchema = z.strictObject({
-  writeEnabled: z.boolean(),
-  revision: z.number().int().nonnegative(),
-});
-
-export type PermissionResponse = z.infer<typeof permissionResponseSchema>;

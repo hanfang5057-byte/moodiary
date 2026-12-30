@@ -6,7 +6,6 @@ import { errorResponseSchema } from '../../../shared/errors.js';
 import type { RequestContext } from '../../http.js';
 import { onRequestGet as accountGet } from './account.js';
 import { onRequestPost as sessionPost } from './session.js';
-import { onRequestPost as permissionPost } from './permission.js';
 import { onRequestPost as appendPost } from './entries/append.js';
 import { onRequestPost as monthPost } from './days/month.js';
 import { onRequestPost as readPost } from './days/read.js';
@@ -21,17 +20,10 @@ const env = {
   P1_CURSOR_SECRET: 'cursor-secret-for-tests',
 };
 
-const readerSession = {
+const userSession = {
   accountKey: 'acc_sample',
   zone: 'Asia/Shanghai',
-  writeEnabled: true,
-  revision: 2,
-  issuedRevision: 2,
   expiresAtMs: 9999999999999,
-};
-
-const writerSession = {
-  ...readerSession,
 };
 
 type FetchLike = (input: URL | string | Request, init?: RequestInit) => Promise<Response>;
@@ -104,8 +96,6 @@ it('rejects client roles and exchanges only the WeChat code', async () => {
     Response.json({
       accountKey: 'acc_sample',
       zone: 'Asia/Shanghai',
-      writeEnabled: false,
-      revision: 0,
     }),
   );
   expect(
@@ -119,20 +109,16 @@ it('rejects client roles and exchanges only the WeChat code', async () => {
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({
     accountKey: 'acc_sample',
-    writeEnabled: false,
-    revision: 0,
   });
   expect(calls).toHaveLength(2);
 });
-it('reads the account summary with a reader bearer token', async () => {
+it('reads the account summary with a user bearer token', async () => {
   const calls = stubFetch(
-    Response.json(readerSession),
+    Response.json(userSession),
     Response.json({
       accountKey: 'acc_sample',
       zone: 'Asia/Shanghai',
       displayName: null,
-      writeEnabled: true,
-      revision: 2,
       dayCount: 2,
       latestDay: '2026-12-27',
     }),
@@ -145,8 +131,6 @@ it('reads the account summary with a reader bearer token', async () => {
     displayName: fixtures.accountResponse.displayName,
     dayCount: fixtures.accountResponse.dayCount,
     latestDay: fixtures.accountResponse.latestDay,
-    writeEnabled: fixtures.accountResponse.writeEnabled,
-    revision: fixtures.accountResponse.revision,
   });
   expect(calls.map((call) => call.url)).toStrictEqual([
     'https://db.example.test/rest/v1/rpc/p1_session_lookup',
@@ -154,20 +138,25 @@ it('reads the account summary with a reader bearer token', async () => {
   ]);
 });
 
-it('requires a live session and applies the requested revision to its owner', async () => {
-  const calls = stubFetch(Response.json(readerSession), Response.json(fixtures.permissionResponse));
-  expect((await permissionPost(postContext(fixtures.permissionRequest))).status).toBe(401);
-  const response = await permissionPost(
-    postContext(fixtures.permissionRequest, { authorization: 'Bearer user-token' }),
-  );
-  expect(response.status).toBe(200);
-  expect(await response.json()).toStrictEqual(fixtures.permissionResponse);
-  expect(calls[1]?.init?.body).toBe(
-    JSON.stringify({ p_account_id: 'acc_sample', p_enabled: false, p_expected_revision: 2 }),
-  );
+it('rejects anonymous appends and client-supplied owners before accessing the database', async () => {
+  const calls = stubFetch();
+  const headers = { 'idempotency-key': 'op-1' };
+  expect((await appendPost(postContext(fixtures.appendRequest, headers))).status).toBe(401);
+  expect(
+    (
+      await appendPost(
+        postContext(
+          { ...fixtures.appendRequest, ownerId: 'other' },
+          { ...headers, authorization: 'Bearer user-token' },
+        ),
+      )
+    ).status,
+  ).toBe(400);
+  expect(calls).toStrictEqual([]);
 });
+
 it('appends an entry with a user session, idempotency key and the shared receipt', async () => {
-  const calls = stubFetch(Response.json(writerSession), Response.json(fixtures.appendResponse));
+  const calls = stubFetch(Response.json(userSession), Response.json(fixtures.appendResponse));
   const response = await appendPost(
     postContext(fixtures.appendRequest, {
       authorization: 'Bearer writer-token',
@@ -185,7 +174,6 @@ it('appends an entry with a user session, idempotency key and the shared receipt
   const parsedAppendBody: unknown = typeof appendBody === 'string' ? JSON.parse(appendBody) : null;
   expect(parsedAppendBody).toMatchObject({
     p_account_id: 'acc_sample',
-    p_session_revision: 2,
     p_operation_key: 'op-1',
     p_day: '2026-12-26',
     p_local_time: '08:10',
@@ -204,7 +192,7 @@ it('appends an entry with a user session, idempotency key and the shared receipt
 });
 
 it('reads month marks through the authenticated reading route', async () => {
-  const calls = stubFetch(Response.json(readerSession), Response.json(fixtures.monthResponse.days));
+  const calls = stubFetch(Response.json(userSession), Response.json(fixtures.monthResponse.days));
   const response = await monthPost(
     postContext(fixtures.monthRequest, { authorization: 'Bearer reader-token' }),
   );
@@ -220,7 +208,7 @@ it('reads month marks through the authenticated reading route', async () => {
 it('reads a day window through the shared reading contract', async () => {
   const storedItems = fixtures.dayReadResponse.items.map((item) => ({ ...item, seq: 7 }));
   const calls = stubFetch(
-    Response.json(readerSession),
+    Response.json(userSession),
     Response.json(7),
     Response.json({ items: storedItems, total: 1, hasBefore: false, hasAfter: false }),
   );
@@ -239,7 +227,7 @@ it('reads a day window through the shared reading contract', async () => {
 
 it('reads day changes through the shared reading contract', async () => {
   const calls = stubFetch(
-    Response.json(readerSession),
+    Response.json(userSession),
     Response.json({
       addedCount: 1,
       firstAddedId: fixtures.changesResponse.firstAddedId,
@@ -257,7 +245,7 @@ it('reads day changes through the shared reading contract', async () => {
 it('searches through the shared reading contract', async () => {
   const storedItems = fixtures.searchResponse.items.map((item) => ({ ...item, seq: 7 }));
   const calls = stubFetch(
-    Response.json(readerSession),
+    Response.json(userSession),
     Response.json(7),
     Response.json({ items: storedItems, hasMore: false }),
   );
@@ -301,7 +289,6 @@ it('reports unavailable runtime configuration consistently on every route', asyn
   const invocations = [
     sessionPost(noEnv),
     accountGet(getNoEnv),
-    permissionPost(noEnv),
     appendPost(noEnv),
     monthPost(noEnv),
     readPost(noEnv),

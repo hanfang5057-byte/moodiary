@@ -3,8 +3,6 @@ import { err, ok, type Result } from '../shared/result.js';
 import type { ErrorCode } from '../shared/errors.js';
 import type {
   AccountResponse,
-  PermissionRequest,
-  PermissionResponse,
   SessionRequest,
   SessionResponse,
 } from '../shared/contracts/identity.js';
@@ -26,7 +24,6 @@ import {
   type AuthDeps,
   type IdentityDeps,
 } from './modules/identity/index.js';
-import { setPermission, type ConsentDeps } from './modules/consent/index.js';
 import { appendEntry, type JournalDeps } from './modules/journal/index.js';
 import {
   readDay,
@@ -39,7 +36,6 @@ import { systemClock } from './adapters/clock.js';
 import { createTokenCodec, sha256Digest } from './adapters/crypto.js';
 import { createCursorCodec } from './adapters/cursor-codec.js';
 import { createDataApi } from './adapters/data-api.js';
-import { createConsentStore } from './adapters/consent-store.js';
 import { createIdentityStore } from './adapters/identity-store.js';
 import { createJournalStore } from './adapters/journal-store.js';
 import { createReadingStore } from './adapters/reading-store.js';
@@ -50,10 +46,6 @@ export interface P1Runtime {
   readonly readAccount: (
     authorization: string | null,
   ) => Promise<Result<AccountResponse, ErrorCode>>;
-  readonly setPermission: (
-    authorization: string | null,
-    input: PermissionRequest,
-  ) => Promise<Result<PermissionResponse, ErrorCode>>;
   readonly appendEntry: (
     authorization: string | null,
     operationKey: string,
@@ -114,9 +106,6 @@ export function createP1Runtime(
     sessions: identityStore,
     clock: systemClock,
   };
-  const consentDeps: ConsentDeps = {
-    store: createConsentStore(dataApi),
-  };
   const journalDeps: JournalDeps = {
     store: createJournalStore(dataApi),
     digest: sha256Digest,
@@ -131,10 +120,6 @@ export function createP1Runtime(
     readAccount: (authorization) =>
       withSession(authDeps, authorization, (principal) =>
         readAccountSummary(identityDeps, principal),
-      ),
-    setPermission: (authorization, input) =>
-      withSession(authDeps, authorization, (principal) =>
-        setPermission(consentDeps, principal, input),
       ),
     appendEntry: (authorization, operationKey, input) =>
       withSession(authDeps, authorization, (principal) =>

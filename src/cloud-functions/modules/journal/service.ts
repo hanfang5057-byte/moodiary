@@ -11,12 +11,6 @@ export async function appendEntry(
   operationKey: string,
   input: AppendEntryRequest,
 ): Promise<Result<AppendEntryResponse, ErrorCode>> {
-  if (!principal.writeEnabled) {
-    return err('WRITE_DISABLED');
-  }
-  if (principal.issuedRevision !== principal.revision) {
-    return err('FORBIDDEN');
-  }
   if (input.day > todayInZone(deps.clock.nowMs(), principal.zone)) {
     return err('INVALID_INPUT');
   }
@@ -26,7 +20,6 @@ export async function appendEntry(
   const recordedAt = deps.clock.toUtcIso(deps.clock.nowMs());
   return deps.store.append({
     accountKey: principal.accountKey,
-    sessionRevision: principal.issuedRevision,
     operationKey,
     requestDigest,
     day: input.day,

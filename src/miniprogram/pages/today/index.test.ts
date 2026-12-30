@@ -36,11 +36,6 @@ interface TodayPageOptions {
   onScrollToLower(this: TodayContext): Promise<void>;
   onScrollToUpper(this: TodayContext): Promise<void>;
   onRefreshNew(this: TodayContext): Promise<void>;
-  onPermissionRetry(this: TodayContext): Promise<void>;
-  onPermissionChange(
-    this: TodayContext,
-    event: { readonly detail: { readonly value: boolean } },
-  ): Promise<void>;
 }
 
 interface RequestOptions {
@@ -66,8 +61,6 @@ const requestBodySchema = z
     cursor: z.string().optional(),
     anchorId: z.string().optional(),
     sinceVersion: z.string().optional(),
-    enabled: z.boolean().optional(),
-    expectedRevision: z.number().optional(),
   })
   .passthrough();
 
@@ -81,8 +74,6 @@ const sessionResponse = {
   accountKey,
   zone: 'Asia/Shanghai',
   today: '2026-12-28',
-  writeEnabled: false,
-  revision: 0,
 };
 const accountResponse = {
   today: '2026-12-28',
@@ -90,8 +81,6 @@ const accountResponse = {
   displayName: null,
   dayCount: 2,
   latestDay: '2026-12-28',
-  writeEnabled: true,
-  revision: 2,
 };
 const entry = (entryId: string): Entry => ({
   entryId,
@@ -126,8 +115,6 @@ let changesReply: Reply = (options) =>
     statusCode: 200,
     data: { addedCount: 0, firstAddedId: null, version: 'v_8' },
   });
-let permissionReply: Reply = (options) =>
-  options.success({ statusCode: 200, data: { writeEnabled: false, revision: 3 } });
 let changesThrows = false;
 let measurement: Measurement = {
   view: { top: 100, scrollTop: 0 },
@@ -146,15 +133,7 @@ function bodyOf(options: RequestOptions): RequestBody {
   return requestBodySchema.parse(raw);
 }
 
-let files = new Map<string, unknown>();
 const fakeWx = {
-  env: { USER_DATA_PATH: 'user' },
-  getFileSystemManager: () => ({
-    readdirSync: (dir: string) => [...files.keys()].map((file) => file.slice(dir.length + 1)),
-    readFileSync: (path: string) => JSON.stringify(files.get(path)),
-    writeFileSync: (path: string, data: string) => files.set(path, JSON.parse(data)),
-    unlinkSync: (path: string) => files.delete(path),
-  }),
   getWindowInfo: () => ({
     windowHeight: 844,
     statusBarHeight: 47,
@@ -194,10 +173,6 @@ const fakeWx = {
         throw new Error('request:fail changes');
       }
       changesReply(options, body);
-      return;
-    }
-    if (options.url.endsWith('/api/v1/permission')) {
-      permissionReply(options, body);
       return;
     }
     options.fail({ errMsg: 'unexpected request' });
@@ -289,7 +264,6 @@ beforeEach(async () => {
   activeContext = null;
   requests = [];
   storage = new Map();
-  files = new Map();
   sessionReply = (options) => options.success({ statusCode: 200, data: sessionResponse });
   accountReply = (options) => options.success({ statusCode: 200, data: accountResponse });
   dayReply = (options) =>
@@ -299,8 +273,6 @@ beforeEach(async () => {
       statusCode: 200,
       data: { addedCount: 0, firstAddedId: null, version: 'v_8' },
     });
-  permissionReply = (options) =>
-    options.success({ statusCode: 200, data: { writeEnabled: false, revision: 3 } });
   changesThrows = false;
   measurement = { view: { top: 100, scrollTop: 0 }, entries: [] };
   queryThrows = false;
@@ -341,7 +313,6 @@ it('shows a blocked state on login failure and ignores disabled actions', async 
   await page.onScrollToLower.call(context);
   await page.onScrollToUpper.call(context);
   await page.onRefreshNew.call(context);
-  await page.onPermissionChange.call(context, { detail: { value: true } });
   await page.onReaderScroll.call(context, { detail: { scrollTop: 10 } });
   await page.onReaderScroll.call(context, { detail: { scrollTop: 100 } });
   await page.onHide.call(context);
@@ -350,7 +321,7 @@ it('shows a blocked state on login failure and ignores disabled actions', async 
   activeContext = null;
 });
 
-it('reads today, restores targets, polls new records and switches permission', async () => {
+it('reads today, restores targets, polls new records', async () => {
   if (page === undefined) {
     throw new Error('today page was not registered');
   }
@@ -363,13 +334,11 @@ it('reads today, restores targets, polls new records and switches permission', a
   expect(context.data).toMatchObject({
     navTitle: '今天',
     dayHeading: '12月28日',
-    scrollHeight: 663,
+    scrollHeight: 719,
   });
   expect(context.data.view).toMatchObject({
     phase: 'ready',
     version: 'v_7',
-    writeEnabled: true,
-    revision: 2,
   });
   expect(context.data.view.entries.map((item) => item.entryId)).toStrictEqual(['e2', 'e3']);
   expect(requests.map((request) => new URL(request.url).pathname)).toStrictEqual([
@@ -422,46 +391,6 @@ it('reads today, restores targets, polls new records and switches permission', a
   expect(context.data.scrollTop).toBe(100);
   await page.onReaderScroll.call(context, { detail: { scrollTop: 100 } });
   expect(context.data.navTitle).toBe('12月28日');
-
-  let lastPermission: RequestBody | null = null;
-  permissionReply = (options, body) => {
-    lastPermission = body;
-    options.success({ statusCode: 200, data: { writeEnabled: false, revision: 3 } });
-  };
-  await page.onPermissionChange.call(context, { detail: { value: false } });
-  expect(lastPermission).toMatchObject({
-    enabled: false,
-    expectedRevision: 2,
-  });
-  expect(context.data.view).toMatchObject({
-    writeEnabled: false,
-    revision: 3,
-    switching: false,
-  });
-  expect(context.data.view.permissionMessage).toContain('历史记录保留');
-
-  const pendingPermission: { value: RequestOptions | null } = { value: null };
-  permissionReply = (options) => {
-    pendingPermission.value = options;
-  };
-  const firstSwitch = page.onPermissionChange.call(context, { detail: { value: true } });
-  expect(context.data.view.switching).toBe(true);
-  await flush();
-  expect(pendingPermission.value).not.toBeNull();
-  await page.onPermissionChange.call(context, { detail: { value: true } });
-  if (pendingPermission.value === null) {
-    throw new Error('permission request was not sent');
-  }
-  pendingPermission.value.success({
-    statusCode: 200,
-    data: { writeEnabled: true, revision: 4 },
-  });
-  await firstSwitch;
-  expect(context.data.view).toMatchObject({
-    writeEnabled: true,
-    revision: 4,
-    switching: false,
-  });
 
   dayReply = (options, body) => {
     if (body.cursor === 'a4') {
@@ -570,18 +499,6 @@ it('reads today, restores targets, polls new records and switches permission', a
     view: { top: 100, scrollTop: 0 },
     entries: [{ id: 'e2', top: 120, bottom: 220 }],
   };
-  accountReply = (options) =>
-    options.success({
-      statusCode: 200,
-      data: { ...accountResponse, revision: 8, writeEnabled: false },
-    });
-  poll();
-  await flush();
-  expect(context.data.view).toMatchObject({
-    revision: 8,
-    writeEnabled: false,
-    permissionMessage: '',
-  });
   const pollAfterHide = poll;
   await page.onHide.call(context);
   expect(intervalCleared).toBeGreaterThan(1);
@@ -608,8 +525,6 @@ it('reads today, restores targets, polls new records and switches permission', a
     entries: [],
   });
   expect([...storage.keys()].some((key) => key.includes('session'))).toBe(false);
-  await page.onPermissionChange.call(context, { detail: { value: true } });
-  expect(context.data.view.phase).toBe('blocked');
 
   accountReply = (options) => options.success({ statusCode: 200, data: accountResponse });
   const sessionRequests = requests.filter((request) =>
@@ -984,213 +899,4 @@ it('does not let an older unload clear a newer page that already started', async
   expect(requests.at(-1)?.url).toContain('/api/v1/days/changes');
   await page.onUnload.call(newer);
   activeContext = null;
-});
-
-it('keeps an uncertain switch hidden across polls and retries only on explicit action', async () => {
-  if (!page) throw new Error('missing page');
-  const context = makeContext();
-  activeContext = context;
-  await page.onLoad.call(context);
-  await page.onShow.call(context);
-  const sent: unknown[] = [];
-  permissionReply = (options, body) => {
-    sent.push(body);
-    options.fail({ errMsg: 'timeout' });
-  };
-  await page.onPermissionChange.call(context, { detail: { value: false } });
-  const request = { enabled: false, expectedRevision: 2 };
-  expect(context.data.view.permissionMessage).toContain('未确认');
-  if (!intervalCallback) throw new Error('missing timer');
-  intervalCallback();
-  await flush();
-  await page.onHide.call(context);
-  await page.onShow.call(context);
-  expect(context.data.view.pendingPermission).toStrictEqual(request);
-  expect(sent).toStrictEqual([request]);
-  permissionReply = (options, body) => {
-    sent.push(body);
-    options.success({ statusCode: 200, data: { writeEnabled: false, revision: 3 } });
-  };
-  await page.onPermissionRetry.call(context);
-  expect(sent).toStrictEqual([request, request]);
-  expect(context.data.view).toMatchObject({
-    pendingPermission: null,
-    revision: 3,
-    writeEnabled: false,
-  });
-});
-
-const permissionKey = 'user/little-days.pending-permission.' + accountKey;
-async function enterToday(enabled: boolean, revision = 2, owner = accountKey) {
-  if (!page) throw new Error('missing page');
-  const context = makeContext();
-  activeContext = context;
-  sessionReply = (o) =>
-    o.success({
-      statusCode: 200,
-      data: { ...sessionResponse, accountKey: owner, writeEnabled: enabled, revision },
-    });
-  accountReply = (o) =>
-    o.success({ statusCode: 200, data: { ...accountResponse, writeEnabled: enabled, revision } });
-  await page.onLoad.call(context);
-  return { context, screen: page };
-}
-
-it.each([true, false])(
-  'persists %s before POST and ignores a detached callback after a new operation',
-  async (enabled) => {
-    const { context, screen } = await enterToday(!enabled);
-    const held: RequestOptions[] = [];
-    permissionReply = (o) => {
-      held.push(o);
-    };
-    const pending = screen.onPermissionChange.call(context, { detail: { value: enabled } });
-    const original = { enabled, expectedRevision: 2 };
-    expect(files.get(permissionKey)).toStrictEqual(original);
-    await screen.onUnload.call(context);
-    const next = (await enterToday(!enabled)).context;
-    expect(next.data.view.pendingPermission).toStrictEqual(original);
-    expect(held).toHaveLength(1);
-    accountReply = (o) =>
-      o.success({
-        statusCode: 200,
-        data: { ...accountResponse, revision: 3, writeEnabled: enabled },
-      });
-    await screen.onShow.call(next);
-    expect(next.data.view).toMatchObject({
-      pendingPermission: null,
-      revision: 3,
-      writeEnabled: enabled,
-    });
-    expect(files.has(permissionKey)).toBe(false);
-    permissionReply = (o) => o.fail({ errMsg: 'timeout' });
-    await screen.onPermissionChange.call(next, { detail: { value: !enabled } });
-    held[0]?.success({ statusCode: 200, data: { writeEnabled: enabled, revision: 3 } });
-    await pending;
-    expect(files.get(permissionKey)).toStrictEqual({ enabled: !enabled, expectedRevision: 3 });
-  },
-);
-
-it.each([true, false])(
-  'recovers %s after timeout, switching accounts and session expiry without automatic POST',
-  async (enabled) => {
-    const { context, screen } = await enterToday(!enabled);
-    permissionReply = (o) => o.fail({ errMsg: 'timeout' });
-    await screen.onPermissionChange.call(context, { detail: { value: enabled } });
-    await screen.onUnload.call(context);
-    files = structuredClone(files);
-    storage = new Map(); // DevTools can roll back wx storage on immediate process exit.
-    const other = (await enterToday(!enabled, 2, 'other')).context;
-    expect(other.data.view.pendingPermission).toBeNull();
-    await screen.onUnload.call(other);
-    const next = (await enterToday(!enabled)).context;
-    const request = { enabled, expectedRevision: 2 };
-    expect(next.data.view.pendingPermission).toStrictEqual(request);
-    expect(next.data.view.permissionMessage).toContain('未确认');
-    expect(writes()).toStrictEqual([request]);
-    permissionReply = (o) =>
-      o.success({
-        statusCode: 403,
-        data: { error: { code: 'FORBIDDEN', retryable: false }, requestId: 'denied' },
-      });
-    await screen.onPermissionRetry.call(next);
-    expect(files.get(permissionKey)).toStrictEqual(request);
-    expect(next.data.view.pendingPermission).toStrictEqual(request);
-    permissionReply = (o) =>
-      o.success({
-        statusCode: 401,
-        data: { error: { code: 'SESSION_EXPIRED', retryable: false }, requestId: 'expired' },
-      });
-    await screen.onPermissionRetry.call(next);
-    expect(next.data.view.authExpired).toBe(true);
-    await screen.onRetry.call(next);
-    expect(next.data.view.pendingPermission).toStrictEqual(request);
-    expect(writes()).toStrictEqual([request, request, request]);
-    permissionReply = (o) =>
-      o.success({ statusCode: 200, data: { writeEnabled: enabled, revision: 3 } });
-    await screen.onPermissionRetry.call(next);
-    expect(writes()).toStrictEqual([request, request, request, request]);
-    expect(files.has(permissionKey)).toBe(false);
-    expect(next.data.view).toMatchObject({
-      pendingPermission: null,
-      revision: 3,
-      writeEnabled: enabled,
-    });
-  },
-);
-
-it('does not send a permission change when storage cannot record it', async () => {
-  const { context, screen } = await enterToday(true);
-  vi.spyOn(files, 'set').mockImplementation(() => {
-    throw new Error('full');
-  });
-  await screen.onPermissionChange.call(context, { detail: { value: false } });
-  expect(requests.filter((o) => o.url.endsWith('/permission'))).toHaveLength(0);
-  expect(context.data.view.permissionMessage).toContain('未发送');
-});
-
-it('blocks changes on unreadable storage and reconciles a stale record after recovery', async () => {
-  files.set(permissionKey, { invalid: true });
-  const { context, screen } = await enterToday(true);
-  expect(context.data.view.permissionStorageError).toBe(true);
-  await screen.onPermissionChange.call(context, { detail: { value: false } });
-  expect(writes()).toStrictEqual([]);
-  files.set(permissionKey, { enabled: true, expectedRevision: 1 });
-  await screen.onShow.call(context);
-  expect(files.has(permissionKey)).toBe(false);
-  expect(context.data.view).toMatchObject({
-    permissionStorageError: false,
-    pendingPermission: null,
-  });
-});
-
-it('protects another operation when storage changes before a retry or a late receipt', async () => {
-  const { context, screen } = await enterToday(true);
-  const other = { enabled: true, expectedRevision: 3 };
-  permissionReply = (o) => {
-    files.set(permissionKey, other);
-    o.success({ statusCode: 200, data: { revision: 3, writeEnabled: false } });
-  };
-  await screen.onPermissionChange.call(context, { detail: { value: false } });
-  expect(files.get(permissionKey)).toStrictEqual(other);
-  await screen.onPermissionChange.call(context, { detail: { value: true } });
-  expect(context.data.view.pendingPermission).toStrictEqual(other);
-  const newest = { enabled: false, expectedRevision: 4 };
-  files.set(permissionKey, newest);
-  await screen.onPermissionRetry.call(context);
-  expect(context.data.view.pendingPermission).toStrictEqual(newest);
-  expect(writes()).toHaveLength(1);
-});
-
-it('leaves the record recoverable when removing it fails or reading throws', async () => {
-  const { context, screen } = await enterToday(true);
-  vi.spyOn(files, 'delete').mockImplementationOnce(() => {
-    throw new Error('locked');
-  });
-  await screen.onPermissionChange.call(context, { detail: { value: false } });
-  expect(files.get(permissionKey)).toStrictEqual({ enabled: false, expectedRevision: 2 });
-  await screen.onUnload.call(context);
-  const restored = (await enterToday(false, 3)).context;
-  expect(restored.data.view.pendingPermission).toBeNull();
-  expect(files.has(permissionKey)).toBe(false);
-  const read = vi.spyOn(files, 'keys').mockImplementation(() => {
-    throw new Error('read failed');
-  });
-  await screen.onPermissionChange.call(restored, { detail: { value: true } });
-  expect(writes()).toHaveLength(1);
-  expect(restored.data.view.permissionStorageError).toBe(true);
-  read.mockRestore();
-});
-function writes() {
-  return requests.filter((o) => o.url.endsWith('/permission')).map(bodyOf);
-}
-
-it('does not POST when the file read-back fails after writing', async () => {
-  const { context, screen } = await enterToday(true);
-  vi.spyOn(files, 'get').mockImplementationOnce(() => {
-    throw new Error('unreadable');
-  });
-  await screen.onPermissionChange.call(context, { detail: { value: false } });
-  expect(writes()).toHaveLength(0);
-  expect(context.data.view.permissionMessage).toContain('未发送');
 });

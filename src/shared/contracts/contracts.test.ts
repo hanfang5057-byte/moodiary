@@ -1,13 +1,7 @@
 import { expect, it } from 'vite-plus/test';
 import fixtures from '../fixtures/p1.json' with { type: 'json' };
 import { errorResponseSchema } from '../errors.js';
-import {
-  accountResponseSchema,
-  permissionRequestSchema,
-  permissionResponseSchema,
-  sessionRequestSchema,
-  sessionResponseSchema,
-} from './identity.js';
+import { accountResponseSchema, sessionRequestSchema, sessionResponseSchema } from './identity.js';
 import {
   appendEntryRequestSchema,
   appendEntryResponseSchema,
@@ -41,8 +35,6 @@ it('validates every shared contract sample with its public schema', () => {
     sessionWriterRequest: sessionRequestSchema.parse(fixtures.sessionWriterRequest),
     sessionWriterResponse: sessionResponseSchema.parse(fixtures.sessionWriterResponse),
     accountResponse: accountResponseSchema.parse(fixtures.accountResponse),
-    permissionRequest: permissionRequestSchema.parse(fixtures.permissionRequest),
-    permissionResponse: permissionResponseSchema.parse(fixtures.permissionResponse),
     appendRequest: appendEntryRequestSchema.parse(fixtures.appendRequest),
     appendResponse: appendEntryResponseSchema.parse(fixtures.appendResponse),
     monthRequest: monthRequestSchema.parse(fixtures.monthRequest),
@@ -58,8 +50,6 @@ it('validates every shared contract sample with its public schema', () => {
   expect(parsed.sessionReaderRequest.code).toBe('reader-login-code');
   expect(parsed.sessionWriterRequest.code).toBe('writer-login-code');
   expect(parsed.accountResponse.latestDay).toBe('2026-12-27');
-  expect(parsed.permissionRequest).toStrictEqual(fixtures.permissionRequest);
-  expect(parsed.permissionResponse).toStrictEqual(fixtures.permissionResponse);
   expect(parsed.appendRequest).toStrictEqual(fixtures.appendRequest);
   expect(parsed.appendResponse).toStrictEqual(fixtures.appendResponse);
   expect(parsed.monthResponse.days).toHaveLength(2);
@@ -73,7 +63,7 @@ it('validates every shared contract sample with its public schema', () => {
   expect(parsed.errors).toHaveLength(4);
 });
 
-it('rejects unknown fields and malformed session, account and permission payloads', () => {
+it('rejects unknown fields and malformed session and account payloads', () => {
   expect(
     sessionRequestSchema.safeParse({ ...fixtures.sessionReaderRequest, extra: true }).success,
   ).toBe(false);
@@ -98,7 +88,8 @@ it('rejects unknown fields and malformed session, account and permission payload
       .success,
   ).toBe(false);
   expect(
-    sessionResponseSchema.safeParse({ ...fixtures.sessionReaderResponse, revision: -1 }).success,
+    sessionResponseSchema.safeParse({ ...fixtures.sessionReaderResponse, ownerId: 'spoof' })
+      .success,
   ).toBe(false);
   expect(
     accountResponseSchema.safeParse({ ...fixtures.accountResponse, displayName: 'a'.repeat(129) })
@@ -110,19 +101,6 @@ it('rejects unknown fields and malformed session, account and permission payload
   expect(
     accountResponseSchema.safeParse({ ...fixtures.accountResponse, latestDay: null }).success,
   ).toBe(true);
-  expect(
-    permissionRequestSchema.safeParse({ ...fixtures.permissionRequest, enabled: 'false' }).success,
-  ).toBe(false);
-  expect(
-    permissionRequestSchema.safeParse({ ...fixtures.permissionRequest, expectedRevision: -1 })
-      .success,
-  ).toBe(false);
-  expect(
-    permissionRequestSchema.safeParse({ ...fixtures.permissionRequest, confirmation: '' }).success,
-  ).toBe(false);
-  expect(
-    permissionResponseSchema.safeParse({ ...fixtures.permissionResponse, revision: 1.2 }).success,
-  ).toBe(false);
 });
 
 it('trims and bounds append text and rejects duplicate or excessive media', () => {

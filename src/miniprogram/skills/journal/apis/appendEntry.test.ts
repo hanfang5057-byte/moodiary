@@ -12,8 +12,6 @@ const sessionResponse = {
   accountKey: '11111111-1111-4111-8111-111111111111',
   zone: 'Asia/Shanghai',
   today: '2026-12-28',
-  writeEnabled: true,
-  revision: 2,
 };
 
 const appendResponse = {
@@ -217,14 +215,14 @@ it('omits the today link for a backdated entry and releases keys on definitive f
     options.success({
       statusCode: 403,
       data: {
-        error: { code: 'WRITE_DISABLED', retryable: false },
+        error: { code: 'FORBIDDEN', retryable: false },
         requestId: 'req_1',
       },
     });
   };
   const denied = await appendEntry(validInput);
   expect(denied.structuredContent).toStrictEqual({
-    code: 'WRITE_DISABLED',
+    code: 'FORBIDDEN',
     retryable: false,
   });
   appendReply = (options) => {
@@ -297,7 +295,7 @@ it('refuses a new operation when unresolved pending keys reach capacity', async 
   expect(requests.some((request) => request.url.endsWith('/api/v1/entries/append'))).toBe(false);
 });
 
-it('retains exact pending identity across lost receipts, account changes and revocation', async () => {
+it('retains exact pending identity across lost receipts, account changes and retry denial', async () => {
   appendReply = (o) => o.fail({ errMsg: 'timeout' });
   const first = await appendEntry(validInput);
   const key = requests.at(-1)?.header['Idempotency-Key'];
@@ -316,12 +314,12 @@ it('retains exact pending identity across lost receipts, account changes and rev
   appendReply = (o) =>
     o.success({
       statusCode: 403,
-      data: { error: { code: 'WRITE_DISABLED', retryable: false }, requestId: 'denied' },
+      data: { error: { code: 'FORBIDDEN', retryable: false }, requestId: 'denied' },
     });
   const retry = { ...validInput, operation: key };
   const denied = await appendEntry(retry);
   expect(denied.content[0]?.text).toContain('尚未确认');
-  expect(denied.structuredContent).toMatchObject({ code: 'WRITE_DISABLED', retryKey: key });
+  expect(denied.structuredContent).toMatchObject({ code: 'FORBIDDEN', retryKey: key });
   appendReply = (o) => o.success({ statusCode: 201, data: appendResponse });
   expect((await appendEntry(retry)).structuredContent.entryId).toBe(appendResponse.entryId);
   expect(requests.at(-1)?.header['Idempotency-Key']).toBe(key);

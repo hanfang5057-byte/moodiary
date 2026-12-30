@@ -24,10 +24,8 @@ const appendToolInputSchema = z.strictObject({
 const FAILURE_MESSAGES: Record<ErrorCode, string> = {
   INVALID_INPUT: '记录未提交：day、time 或正文不符合要求。请核对日期、时间和原文长度。',
   SESSION_EXPIRED: '记录未提交：登录会话已失效，请重新说一次，让我重新获取会话。',
-  FORBIDDEN: '记录未提交：当前会话没有写入权限。请重新进入小满日记完成授权。',
-  WRITE_DISABLED: '记录未提交：小微代记开关目前关闭。请先在小满日记阅读端开启它，再重新记录。',
+  FORBIDDEN: '记录未提交：当前会话没有写入权限，请停止重试。',
   NOT_FOUND: '记录未提交：关联的资源不存在或已失效。',
-  REVISION_CONFLICT: '记录未提交：授权状态刚刚发生变化，请重新尝试。',
   KEY_CONFLICT: '记录未提交：这次操作键与内容冲突。请先打开小满日记「今天」核对，再重新记录。',
   CURSOR_STALE: '记录未提交：内容版本已变化，请重新尝试。',
   EXPIRED: '记录未提交：关联资源已过期，请重新提供后再记。',
@@ -118,10 +116,7 @@ export async function appendEntry(input: unknown = {}): Promise<ToolResult> {
     if (retry || appended.error.retryable) {
       return failure(
         appended.error.code,
-        '原记录结果尚未确认。' +
-          (appended.error.code === 'WRITE_DISABLED'
-            ? '代记已关闭，请勿自动重试。'
-            : '请保留原操作键和原内容，勿换键重发。'),
+        '原记录结果尚未确认。请保留原操作键和原内容，勿换键重发。',
         operation.value,
       );
     }

@@ -18,8 +18,8 @@ it('validates append payloads with the shared request schema', () => {
 });
 
 it('maps shared error envelopes into retry-safe tool failures', () => {
-  expect(appendFailureFromResponse(fixtures.errors.writeDisabled)).toStrictEqual({
-    code: 'WRITE_DISABLED',
+  expect(appendFailureFromResponse(fixtures.errors.forbidden)).toStrictEqual({
+    code: 'FORBIDDEN',
     retryable: false,
   });
   expect(appendFailureFromResponse(fixtures.errors.unavailable)).toStrictEqual({

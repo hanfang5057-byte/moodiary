@@ -23,8 +23,6 @@ export interface CreateSessionRecord {
 export interface AccountSession {
   readonly accountKey: string;
   readonly zone: string;
-  readonly writeEnabled: boolean;
-  readonly revision: number;
 }
 
 export interface StoredSession extends Principal {
@@ -43,9 +41,7 @@ export interface IdentityStore {
   summary(accountKey: string): Promise<Result<AccountSummary, ErrorCode>>;
 }
 
-export interface Principal extends AccountSession {
-  readonly issuedRevision: number;
-}
+export type Principal = AccountSession;
 
 export interface IdentityDeps {
   readonly appId: string;

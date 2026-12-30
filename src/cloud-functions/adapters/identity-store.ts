@@ -11,16 +11,11 @@ import { decodeRpc, type DataApi } from './data-api.js';
 const accountSessionSchema = z.strictObject({
   accountKey: z.string().min(1),
   zone: z.string().min(1),
-  writeEnabled: z.boolean(),
-  revision: z.number().int().nonnegative(),
 });
 
 const storedSessionSchema = z.strictObject({
   accountKey: z.string().min(1),
   zone: z.string().min(1),
-  writeEnabled: z.boolean(),
-  revision: z.number().int().nonnegative(),
-  issuedRevision: z.number().int().nonnegative(),
   expiresAtMs: z.number().int().nonnegative(),
 });
 
@@ -28,8 +23,6 @@ const accountSummarySchema = z.strictObject({
   accountKey: z.string().min(1),
   zone: z.string().min(1),
   displayName: z.string().nullable(),
-  writeEnabled: z.boolean(),
-  revision: z.number().int().nonnegative(),
   dayCount: z.number().int().nonnegative(),
   latestDay: z.string().nullable(),
 });

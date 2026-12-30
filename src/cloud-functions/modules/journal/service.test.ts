@@ -16,9 +16,6 @@ function principal(overrides: Partial<Principal> = {}): Principal {
   return {
     accountKey: 'acc_sample',
     zone: 'Asia/Shanghai',
-    writeEnabled: true,
-    revision: 2,
-    issuedRevision: 2,
     ...overrides,
   };
 }
@@ -47,7 +44,7 @@ function baseDeps(overrides: Partial<JournalDeps> = {}): JournalDeps {
   };
 }
 
-it('appends through a writer token bound to the current revision and request digest', async () => {
+it('appends through a signed-in user session and request digest', async () => {
   let stored: Parameters<JournalStore['append']>[0] | undefined;
   const deps = baseDeps({
     store: {
@@ -74,7 +71,6 @@ it('appends through a writer token bound to the current revision and request dig
   );
   expect(stored).toStrictEqual({
     accountKey: 'acc_sample',
-    sessionRevision: 2,
     operationKey: 'op-1',
     requestDigest: 'sha:["2026-12-26","08:10","在楼下吃了一碗面。",["m_1"]]',
     day: '2026-12-26',
@@ -95,7 +91,7 @@ it('appends through a writer token bound to the current revision and request dig
   );
 });
 
-it('rejects writes from disabled consent and stale revisions', async () => {
+it('rejects future entries and propagates idempotency conflicts', async () => {
   let stored = false;
   const deps = baseDeps({
     store: {
@@ -112,12 +108,6 @@ it('rejects writes from disabled consent and stale revisions', async () => {
       },
     },
   });
-  expect(await appendEntry(deps, principal({ writeEnabled: false }), 'op-1', input)).toStrictEqual(
-    err('WRITE_DISABLED'),
-  );
-  expect(await appendEntry(deps, principal({ issuedRevision: 1 }), 'op-1', input)).toStrictEqual(
-    err('FORBIDDEN'),
-  );
   expect(
     await appendEntry(deps, principal(), 'op-1', { ...input, day: '2099-01-01' }),
   ).toStrictEqual(err('INVALID_INPUT'));
