@@ -1,4 +1,5 @@
 import '../zod-config.js';
+import { z } from 'zod';
 import {
   permissionRequestSchema,
   type PermissionRequest,
@@ -11,7 +12,9 @@ export interface PermissionStore {
   clear(account: string, request: PermissionRequest): void;
 }
 
-const key = (account: string) => 'little-days.pending-permission.' + account;
+// In DevTools wx storage can roll back on immediate exit, even after setStorageSync.
+const name = (account: string) => 'little-days.pending-permission.' + encodeURIComponent(account);
+const path = (account: string) => wx.env.USER_DATA_PATH + '/' + name(account);
 
 export function matchesPermission(
   left: PermissionRequest | null,
@@ -23,8 +26,9 @@ export function matchesPermission(
 export const wxPermissionStore: PermissionStore = {
   read(account) {
     try {
-      const raw: unknown = wx.getStorageSync(key(account));
-      if (raw === '' || raw === undefined) return ok(null);
+      const fs = wx.getFileSystemManager();
+      if (!fs.readdirSync(wx.env.USER_DATA_PATH).includes(name(account))) return ok(null);
+      const raw: unknown = JSON.parse(z.string().parse(fs.readFileSync(path(account), 'utf8')));
       const parsed = permissionRequestSchema.safeParse(raw);
       return parsed.success ? ok(parsed.data) : err('UNAVAILABLE');
     } catch {
@@ -33,8 +37,9 @@ export const wxPermissionStore: PermissionStore = {
   },
   save(account, request) {
     try {
-      wx.setStorageSync(key(account), { ...request });
-      return true;
+      wx.getFileSystemManager().writeFileSync(path(account), JSON.stringify(request), 'utf8');
+      const stored = this.read(account);
+      return stored.ok && matchesPermission(stored.value, request);
     } catch {
       return false;
     }
@@ -43,7 +48,7 @@ export const wxPermissionStore: PermissionStore = {
     const stored = this.read(account);
     if (stored.ok && matchesPermission(stored.value, request)) {
       try {
-        wx.removeStorageSync(key(account));
+        wx.getFileSystemManager().unlinkSync(path(account));
       } catch {
         // A later account read can discard the same superseded revision.
       }
