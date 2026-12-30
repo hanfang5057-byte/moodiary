@@ -1,4 +1,4 @@
-import type { AccountResponse } from '../../shared/contracts/identity.js';
+import type { AccountResponse, PermissionRequest } from '../../shared/contracts/identity.js';
 import type { Entry } from '../../shared/contracts/journal.js';
 import type { DayChangesResponse, DayReadResponse } from '../../shared/contracts/reading.js';
 import type { ApiFailure } from '../api-client.js';
@@ -29,7 +29,7 @@ export interface TodayState {
   readonly scrollNonce: number;
   readonly writeEnabled: boolean;
   readonly revision: number;
-  readonly permissionUnknown: boolean;
+  readonly pendingPermission: PermissionRequest | null;
   readonly switching: boolean;
   readonly permissionMessage: string;
   readonly authExpired: boolean;
@@ -55,7 +55,7 @@ export function initialTodayState(): TodayState {
     scrollNonce: 0,
     writeEnabled: false,
     revision: 0,
-    permissionUnknown: false,
+    pendingPermission: null,
     switching: false,
     permissionMessage: '',
     authExpired: false,
@@ -242,11 +242,15 @@ export function beginRefresh(state: TodayState): TodayState {
 }
 
 export function applyAccount(state: TodayState, account: AccountResponse): TodayState {
+  if (state.pendingPermission && account.revision <= state.pendingPermission.expectedRevision)
+    return state;
   return {
     ...state,
-    permissionUnknown: false,
+    pendingPermission: null,
     permissionMessage:
-      state.permissionUnknown || account.revision > state.revision ? '' : state.permissionMessage,
+      state.pendingPermission !== null || account.revision > state.revision
+        ? ''
+        : state.permissionMessage,
     writeEnabled: account.writeEnabled,
     revision: account.revision,
   };
@@ -276,6 +280,7 @@ export function permissionSucceeded(
   return {
     ...state,
     switching: false,
+    pendingPermission: null,
     writeEnabled,
     revision,
     permissionMessage: writeEnabled ? '已开启小微代记。' : '已关闭小微代记，历史记录保留。',

@@ -54,9 +54,14 @@ assert.deepEqual(
 );
 function checkRegistration(name: string, globalName: string): void {
   let calls = 0;
+  let dynamicCodeAttempts = 0;
   runInNewContext(
     readFileSync(join(root, name + '.js'), 'utf8'),
     {
+      // WeChat may accept construction but return a non-callable object.
+      Function: function DisabledFunction() {
+        dynamicCodeAttempts++;
+      },
       [globalName]: (options: unknown) => {
         assert.ok(options && typeof options === 'object');
         calls += 1;
@@ -67,6 +72,7 @@ function checkRegistration(name: string, globalName: string): void {
     { timeout: 1000 },
   );
   assert.equal(calls, 1, name);
+  assert.equal(dynamicCodeAttempts, 0, name + ' must initialize Zod without dynamic code');
 }
 checkRegistration('app', 'App');
 for (const page of [...pages, 'pages/index/index', 'pages/diag/index']) {

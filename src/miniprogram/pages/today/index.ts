@@ -259,6 +259,25 @@ function resetPageState(): void {
   stopPolling();
 }
 
+async function changePermission(page: TodayPageInstance, enabled?: boolean) {
+  const request = beginControllerRequest();
+  if (request === null) {
+    return;
+  }
+  const state = request.controller.getState();
+  if (state.switching) {
+    page.setData({ view: { ...state } });
+    return;
+  }
+  const pending =
+    enabled === undefined
+      ? request.controller.retryPermission()
+      : request.controller.setPermission(enabled);
+  page.setData({ view: request.controller.getState() });
+  const next = await pending;
+  await applyRequestResult(page, request, next);
+}
+
 Page({
   data: {
     view: initialTodayState(),
@@ -374,18 +393,9 @@ Page({
     await applyRequestResult(this, request, state);
   },
   async onPermissionChange(event: { readonly detail: { readonly value: boolean } }) {
-    const request = beginControllerRequest();
-    if (request === null) {
-      return;
-    }
-    const state = request.controller.getState();
-    if (state.switching) {
-      this.setData({ view: { ...state } });
-      return;
-    }
-    const pending = request.controller.setPermission(event.detail.value);
-    this.setData({ view: request.controller.getState() });
-    const next = await pending;
-    await applyRequestResult(this, request, next);
+    await changePermission(this, event.detail.value);
+  },
+  async onPermissionRetry() {
+    await changePermission(this);
   },
 });

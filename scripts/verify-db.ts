@@ -151,6 +151,16 @@ try {
     await db.exec('reset role');
   }
   await db.exec('set role service_role');
+  const casOwner = await scalar(login('cas'));
+  // A delayed request and an explicit retry cannot both commit at the same revision.
+  for (const [revision, enabled] of [
+    [0, true],
+    [1, false],
+  ] as const) {
+    const sql = toggle(casOwner, revision, enabled);
+    await db.query(sql);
+    await assert.rejects(db.query(sql), /REVISION_CONFLICT/);
+  }
   await db.query(toggle(a, 0, true));
   await db.query(toggle(b, 0, true));
   let submit = restart();

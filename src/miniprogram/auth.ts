@@ -1,3 +1,4 @@
+import './zod-config.js';
 import type { SessionRequest, SessionResponse } from '../shared/contracts/identity.js';
 import { isRetryableError, type ErrorCode } from '../shared/errors.js';
 import { err } from '../shared/result.js';

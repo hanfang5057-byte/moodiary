@@ -279,17 +279,20 @@ export class TodayController {
   }
 
   async setPermission(enabled: boolean): Promise<TodayState> {
-    if (this.session === null || this.state.switching || this.state.permissionUnknown) {
-      return this.state;
-    }
+    if (this.state.pendingPermission) return this.state;
+    return this.sendPermission({ enabled, expectedRevision: this.state.revision });
+  }
+
+  async retryPermission(): Promise<TodayState> {
+    return this.sendPermission(this.state.pendingPermission);
+  }
+
+  private async sendPermission(request: PermissionRequest | null): Promise<TodayState> {
+    const session = this.session;
+    if (!session || !request || this.state.switching) return this.state;
     this.permissionGeneration++;
     this.commit(permissionBegin(this.state));
-
-    const session = this.session;
-    const result = await this.deps.api.setPermission({
-      enabled,
-      expectedRevision: this.state.revision,
-    });
+    const result = await this.deps.api.setPermission(request);
     if (session !== this.session) {
       return this.state;
     }
@@ -303,19 +306,18 @@ export class TodayController {
         if (session !== this.session) {
           return this.state;
         }
-        if (account.ok) {
-          if (account.value.revision < this.state.revision)
-            return this.commit(permissionFailure(this.state, ''));
+        if (!account.ok && account.error.code === 'SESSION_EXPIRED') return this.expireSession();
+        if (account.ok && account.value.revision > this.state.revision) {
           this.state = applyAccount(this.state, account.value);
-          return this.commit(permissionFailure(this.state, '授权状态已重新读取。'));
         }
-        if (account.error.code === 'SESSION_EXPIRED') {
-          return this.expireSession();
+        // Only a newer revision rules out a delayed write using the original CAS.
+        if (this.state.revision > request.expectedRevision) {
+          return this.commit(permissionFailure(this.state, '授权状态已重新读取。'));
         }
         return this.commit(
           permissionFailure(
-            { ...this.state, permissionUnknown: true },
-            '授权状态未确认，重新读取失败。',
+            { ...this.state, pendingPermission: request },
+            account.ok ? '授权状态未确认。' : '授权状态未确认，重新读取失败。',
           ),
         );
       }

@@ -719,7 +719,7 @@ it.each([true, false])(
       switching: false,
       writeEnabled: enabled,
       revision: 3,
-      permissionUnknown: false,
+      pendingPermission: null,
     });
   },
 );
@@ -730,14 +730,14 @@ it('blocks another change until an uncertain permission is reconciled', async ()
   state.permission = () => Promise.resolve(fail('UNAVAILABLE'));
   state.account = () => Promise.resolve(fail('UNAVAILABLE'));
   expect(await controller.setPermission(false)).toMatchObject({
-    permissionUnknown: true,
+    pendingPermission: { enabled: false, expectedRevision: 2 },
     switching: false,
   });
   await controller.setPermission(true);
   expect(state.permissionRequests).toHaveLength(1);
   state.account = () => Promise.resolve(ok({ ...account, revision: 3, writeEnabled: false }));
   expect(await controller.onForeground()).toMatchObject({
-    permissionUnknown: false,
+    pendingPermission: null,
     writeEnabled: false,
     revision: 3,
   });
@@ -779,7 +779,85 @@ it('does not clear an unknown permission with a refresh started before reconcili
   state.account = () => gate.promise;
   const refresh = controller.retry();
   state.account = () => Promise.resolve(fail('UNAVAILABLE'));
-  expect(await pending).toMatchObject({ permissionUnknown: true });
+  expect(await pending).toMatchObject({
+    pendingPermission: { enabled: false, expectedRevision: 2 },
+  });
   gate.resolve(ok(account));
-  expect(await refresh).toMatchObject({ permissionUnknown: true });
+  expect(await refresh).toMatchObject({
+    pendingPermission: { enabled: false, expectedRevision: 2 },
+  });
+});
+
+it.each([true, false])(
+  'keeps %s uncertain until the delayed write advances the revision',
+  async (enabled) => {
+    const { controller, state } = create();
+    let current = { ...account, writeEnabled: !enabled };
+    state.account = () => Promise.resolve(ok(current));
+    await controller.start(session);
+    state.permission = () => Promise.resolve(fail('UNAVAILABLE'));
+    const pendingPermission = { enabled, expectedRevision: 2 };
+    const result = await controller.setPermission(enabled);
+    expect(result.permissionMessage).toContain('未确认');
+    expect(result).toMatchObject({ pendingPermission, switching: false });
+    await controller.setPermission(!enabled);
+    expect(await controller.onForeground()).toMatchObject({ pendingPermission });
+    current = { ...current, today: '2026-12-29' };
+    expect(await controller.onForeground()).toMatchObject({
+      pendingPermission,
+      day: current.today,
+    });
+    expect(await controller.retry()).toMatchObject({ pendingPermission });
+    current = { ...current, writeEnabled: enabled, revision: 3 };
+    expect(await controller.onForeground()).toMatchObject({
+      pendingPermission: null,
+      revision: 3,
+      writeEnabled: enabled,
+    });
+    await controller.retryPermission();
+    expect(state.permissionRequests).toStrictEqual([pendingPermission]);
+  },
+);
+
+it.each([true, false])('retries a missing %s write with the original CAS only', async (enabled) => {
+  const { controller, state } = create();
+  state.account = () => Promise.resolve(ok({ ...account, writeEnabled: !enabled }));
+  await controller.start(session);
+  state.permission = () => Promise.resolve(fail('UNAVAILABLE'));
+  await controller.setPermission(enabled);
+  const gate = deferred<ApiResult<PermissionResponse>>();
+  state.permission = () => gate.promise;
+  const retry = controller.retryPermission();
+  expect(await controller.retryPermission()).toMatchObject({ switching: true });
+  gate.resolve(ok({ writeEnabled: enabled, revision: 3 }));
+  expect(await retry).toMatchObject({
+    pendingPermission: null,
+    switching: false,
+    writeEnabled: enabled,
+    revision: 3,
+  });
+  const request = { enabled, expectedRevision: 2 };
+  expect(state.permissionRequests).toStrictEqual([request, request]);
+});
+
+it('resolves to another device’s newer choice without overwriting it on retry', async () => {
+  const { controller, state } = create();
+  await controller.start(session);
+  state.permission = () => Promise.resolve(fail('UNAVAILABLE'));
+  await controller.setPermission(false);
+  const request = { enabled: false, expectedRevision: 2 };
+  expect(await controller.retryPermission()).toMatchObject({
+    pendingPermission: request,
+    switching: false,
+  });
+  state.permission = () => Promise.resolve(fail('REVISION_CONFLICT'));
+  state.account = () => Promise.resolve(ok({ ...account, revision: 4, writeEnabled: true }));
+  expect(await controller.retryPermission()).toMatchObject({
+    pendingPermission: null,
+    revision: 4,
+    writeEnabled: true,
+    switching: false,
+  });
+  await controller.retryPermission();
+  expect(state.permissionRequests).toStrictEqual([request, request, request]);
 });

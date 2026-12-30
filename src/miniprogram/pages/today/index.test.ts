@@ -36,6 +36,7 @@ interface TodayPageOptions {
   onScrollToLower(this: TodayContext): Promise<void>;
   onScrollToUpper(this: TodayContext): Promise<void>;
   onRefreshNew(this: TodayContext): Promise<void>;
+  onPermissionRetry(this: TodayContext): Promise<void>;
   onPermissionChange(
     this: TodayContext,
     event: { readonly detail: { readonly value: boolean } },
@@ -974,4 +975,38 @@ it('does not let an older unload clear a newer page that already started', async
   expect(requests.at(-1)?.url).toContain('/api/v1/days/changes');
   await page.onUnload.call(newer);
   activeContext = null;
+});
+
+it('keeps an uncertain switch hidden across polls and retries only on explicit action', async () => {
+  if (!page) throw new Error('missing page');
+  const context = makeContext();
+  activeContext = context;
+  await page.onLoad.call(context);
+  await page.onShow.call(context);
+  const sent: unknown[] = [];
+  permissionReply = (options, body) => {
+    sent.push(body);
+    options.fail({ errMsg: 'timeout' });
+  };
+  await page.onPermissionChange.call(context, { detail: { value: false } });
+  const request = { enabled: false, expectedRevision: 2 };
+  expect(context.data.view.permissionMessage).toContain('未确认');
+  if (!intervalCallback) throw new Error('missing timer');
+  intervalCallback();
+  await flush();
+  await page.onHide.call(context);
+  await page.onShow.call(context);
+  expect(context.data.view.pendingPermission).toStrictEqual(request);
+  expect(sent).toStrictEqual([request]);
+  permissionReply = (options, body) => {
+    sent.push(body);
+    options.success({ statusCode: 200, data: { writeEnabled: false, revision: 3 } });
+  };
+  await page.onPermissionRetry.call(context);
+  expect(sent).toStrictEqual([request, request]);
+  expect(context.data.view).toMatchObject({
+    pendingPermission: null,
+    revision: 3,
+    writeEnabled: false,
+  });
 });
