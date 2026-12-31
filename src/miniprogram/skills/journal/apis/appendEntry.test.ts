@@ -29,7 +29,18 @@ interface RequestOptions {
   fail(error: { errMsg: string }): void;
 }
 
+interface UploadOptions {
+  url: string;
+  filePath: string;
+  name: string;
+  formData: Record<string, string>;
+  header: Record<string, string>;
+  success(result: { statusCode: number; data: string }): void;
+  fail(error: { errMsg: string }): void;
+}
+
 let requests: RequestOptions[] = [];
+let uploads: UploadOptions[] = [];
 let appendReply: (options: RequestOptions) => void = (options) => {
   options.success({ statusCode: 201, data: appendResponse });
 };
@@ -39,8 +50,28 @@ let sessionReply: (options: RequestOptions) => void = (options) => {
 let loginFails = false;
 const storage = new Map<string, unknown>();
 let storageFails = false;
+let storageReadCount = 0;
+let storageWriteCount = 0;
+let failStorageReadAt: number | null = null;
+let failStorageWriteAt: number | null = null;
 let randomFails = false;
 let randomCounter = 0;
+let uploadThrows = false;
+let uploadReply: (options: UploadOptions, index: number) => void = (options, index) => {
+  options.success({
+    statusCode: 201,
+    data: JSON.stringify({
+      id: `media-${index}`,
+      kind: 'image',
+      name: 'photo.png',
+      mime: 'image/png',
+      bytes: 3,
+      hasThumb: false,
+      width: 1,
+      height: 2,
+    }),
+  });
+};
 
 const original = {
   login(options: {
@@ -65,14 +96,21 @@ const original = {
     }
     options.fail({ errMsg: 'unexpected request' });
   },
+  uploadFile(options: UploadOptions) {
+    uploads.push(options);
+    if (uploadThrows) throw new Error('uploadFile:fail');
+    uploadReply(options, uploads.length - 1);
+  },
   getStorageSync(key: string) {
-    if (storageFails) {
+    storageReadCount += 1;
+    if (storageFails || storageReadCount === failStorageReadAt) {
       throw new Error('getStorageSync:fail');
     }
     return storage.get(key) ?? '';
   },
   setStorageSync(key: string, value: unknown) {
-    if (storageFails) {
+    storageWriteCount += 1;
+    if (storageFails || storageWriteCount === failStorageWriteAt) {
       throw new Error('setStorageSync:fail');
     }
     storage.set(key, value);
@@ -96,11 +134,32 @@ vi.stubGlobal('wx', original);
 
 beforeEach(() => {
   requests = [];
+  uploads = [];
   storage.clear();
   storageFails = false;
+  storageReadCount = 0;
+  storageWriteCount = 0;
+  failStorageReadAt = null;
+  failStorageWriteAt = null;
   randomFails = false;
   randomCounter = 0;
   loginFails = false;
+  uploadThrows = false;
+  uploadReply = (options, index) => {
+    options.success({
+      statusCode: 201,
+      data: JSON.stringify({
+        id: `media-${index}`,
+        kind: 'image',
+        name: 'photo.png',
+        mime: 'image/png',
+        bytes: 3,
+        hasThumb: false,
+        width: 1,
+        height: 2,
+      }),
+    });
+  };
   sessionReply = (options) => {
     options.success({ statusCode: 200, data: sessionResponse });
   };
@@ -350,7 +409,7 @@ it('never replaces a retry key when login or storage fails', async () => {
   expect(requests.every((item) => item.url.endsWith('/session'))).toBe(true);
 });
 
-it.each([{ time: null }, { time: null, resources: [] }])(
+it.each([{ time: null }, { time: null, image1: undefined }])(
   'sends unknown time as null for %j',
   async (fields) => {
     const input = { day: validInput.day, text: "今天开发了de'v", ...fields };
@@ -371,7 +430,8 @@ it.each([
   [{ ...validInput, time: '' }, 'time'],
   [{ ...validInput, day: '2026-02-29' }, 'day'],
   [{ ...validInput, text: '   ' }, 'text'],
-  [{ ...validInput, resources: null }, 'resources'],
+  [{ ...validInput, resources: null }, '额外字段'],
+  [{ ...validInput, image1: '   ' }, 'image1'],
   [{ ...validInput, operation: '' }, 'operation'],
   [{ ...validInput, operation: null }, 'operation'],
   [{ ...validInput, query: 'private' }, '额外字段'],
@@ -422,4 +482,320 @@ it('uses a fresh login request UUID without wx.getRandomValues and preserves the
   } finally {
     vi.stubGlobal('wx', original);
   }
+});
+
+function errorBody(code: string, retryable: boolean) {
+  return { error: { code, retryable }, requestId: 'req_upload' };
+}
+
+function uploadError(statusCode: number, code: string, retryable: boolean) {
+  return {
+    statusCode,
+    data: JSON.stringify(errorBody(code, retryable)),
+  };
+}
+
+function requestError(statusCode: number, code: string, retryable: boolean) {
+  return { statusCode, data: errorBody(code, retryable) };
+}
+
+it('uploads image and file slots in order with stable per-file keys', async () => {
+  const result = await appendEntry({
+    ...validInput,
+    image1: '/tmp/a.jpg',
+    image2: '/tmp/b.png',
+    file1: 'C:\\tmp\\report.pdf',
+    file2: '/',
+  });
+  expect(result).toMatchObject({ isError: false });
+  expect(uploads.map((item) => item.filePath)).toStrictEqual([
+    '/tmp/a.jpg',
+    '/tmp/b.png',
+    'C:\\tmp\\report.pdf',
+    '/',
+  ]);
+  expect(uploads.map((item) => item.formData.name)).toStrictEqual([
+    'a.jpg',
+    'b.png',
+    'report.pdf',
+    '附件',
+  ]);
+  const appendRequest = requests.at(-1);
+  const operationKey = appendRequest?.header['Idempotency-Key'];
+  expect(operationKey).toMatch(/^op_[0-9a-f]{32}$/);
+  for (const [index, item] of uploads.entries()) {
+    expect(item.url).toBe('https://api.example.test/api/v1/media/upload');
+    expect(item.name).toBe('file');
+    expect(item.formData.operationId).toBe(operationKey);
+    expect(item.header).toStrictEqual({
+      Authorization: 'Bearer writer-token',
+      'Idempotency-Key': `up_${String(operationKey).slice(3)}_0_${index}`,
+    });
+  }
+  expect(JSON.parse(appendRequest?.data ?? '{}')).toMatchObject({
+    mediaIds: ['media-0', 'media-1', 'media-2', 'media-3'],
+  });
+});
+
+it('rejects duplicate attachments and more than nine slots before logging in', async () => {
+  const duplicate = await appendEntry({
+    ...validInput,
+    image1: '/tmp/a.jpg',
+    image2: '/tmp/a.jpg',
+  });
+  expect(duplicate).toMatchObject({ isError: true });
+  expect(duplicate.content[0]?.text).toContain('image1');
+  const slots: Record<string, string> = {};
+  for (let index = 1; index <= 9; index += 1) {
+    slots[`image${index}`] = `/tmp/${index}.jpg`;
+    slots[`file${index}`] = `/tmp/${index}.pdf`;
+  }
+  const tooMany = await appendEntry({ ...validInput, ...slots });
+  expect(tooMany).toMatchObject({ isError: true });
+  expect(requests).toStrictEqual([]);
+  expect(uploads).toStrictEqual([]);
+});
+
+it('rotates upload keys after an expired upload while keeping the operation key', async () => {
+  let calls = 0;
+  uploadReply = (options) => {
+    calls += 1;
+    if (calls === 1) {
+      options.success(uploadError(410, 'EXPIRED', false));
+      return;
+    }
+    options.success({
+      statusCode: 201,
+      data: JSON.stringify({
+        id: `media-${calls}`,
+        kind: 'image',
+        name: 'a.jpg',
+        mime: 'image/jpeg',
+        bytes: 3,
+        hasThumb: false,
+        width: 1,
+        height: 2,
+      }),
+    });
+  };
+  const result = await appendEntry({
+    ...validInput,
+    image1: '/tmp/a.jpg',
+    image2: '/tmp/b.jpg',
+  });
+  expect(result).toMatchObject({ isError: false });
+  expect(uploads).toHaveLength(3);
+  const operationKey = requests.at(-1)?.header['Idempotency-Key'];
+  const suffix = String(operationKey).slice(3);
+  expect(uploads.map((item) => item.header['Idempotency-Key'])).toStrictEqual([
+    `up_${suffix}_0_0`,
+    `up_${suffix}_1_0`,
+    `up_${suffix}_1_1`,
+  ]);
+  expect(JSON.parse(requests.at(-1)?.data ?? '{}')).toMatchObject({
+    mediaIds: ['media-2', 'media-3'],
+  });
+});
+
+it('rotates upload keys and re-submits the same operation when append reports expiration', async () => {
+  let appendCalls = 0;
+  appendReply = (options) => {
+    appendCalls += 1;
+    if (appendCalls === 1) {
+      options.success(requestError(410, 'EXPIRED', false));
+      return;
+    }
+    options.success({ statusCode: 201, data: appendResponse });
+  };
+  const result = await appendEntry({ ...validInput, image1: '/tmp/a.jpg' });
+  expect(result).toMatchObject({ isError: false });
+  expect(uploads).toHaveLength(2);
+  const appendRequests = requests.filter((item) => item.url.endsWith('/append'));
+  expect(appendRequests).toHaveLength(2);
+  expect(appendRequests[0]?.header['Idempotency-Key']).toBe(
+    appendRequests[1]?.header['Idempotency-Key'],
+  );
+  expect(uploads[0]?.header['Idempotency-Key']).not.toBe(uploads[1]?.header['Idempotency-Key']);
+  expect(JSON.parse(appendRequests[0]?.data ?? '{}')).toMatchObject({ mediaIds: ['media-0'] });
+  expect(JSON.parse(appendRequests[1]?.data ?? '{}')).toMatchObject({ mediaIds: ['media-1'] });
+});
+
+it('keeps or releases operation keys according to upload failure semantics', async () => {
+  uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
+  const retryable = await appendEntry({ ...validInput, image1: '/tmp/a.jpg' });
+  const firstKey = uploads[0]?.formData.operationId;
+  expect(retryable.structuredContent).toMatchObject({
+    code: 'UNAVAILABLE',
+    retryable: true,
+    retryKey: firstKey,
+  });
+  expect(retryable.content[0]?.text).toContain('保留原操作键');
+  expect(await appendEntry({ ...validInput, image1: '/tmp/a.jpg' })).toMatchObject({
+    isError: true,
+    structuredContent: { code: 'KEY_CONFLICT' },
+  });
+
+  uploadReply = (options) => options.success(uploadError(415, 'UNSUPPORTED_TYPE', false));
+  const retryDenied = await appendEntry({
+    ...validInput,
+    image1: '/tmp/a.jpg',
+    operation: firstKey,
+  });
+  expect(retryDenied.structuredContent).toMatchObject({
+    code: 'UNSUPPORTED_TYPE',
+    retryKey: firstKey,
+  });
+  uploadReply = (options) => options.success(uploadError(415, 'UNSUPPORTED_TYPE', false));
+  const released = await appendEntry({
+    ...validInput,
+    text: '另一条被拒绝的记录。',
+    image1: '/tmp/b.jpg',
+  });
+  expect(released.structuredContent).toStrictEqual({
+    code: 'UNSUPPORTED_TYPE',
+    retryable: false,
+  });
+  const rejectedKey = uploads.at(-1)?.formData.operationId;
+  uploadReply = (options, index) => {
+    options.success({
+      statusCode: 201,
+      data: JSON.stringify({
+        id: `media-${index}`,
+        kind: 'image',
+        name: 'photo.png',
+        mime: 'image/png',
+        bytes: 3,
+        hasThumb: false,
+        width: 1,
+        height: 2,
+      }),
+    });
+  };
+  const next = await appendEntry({
+    ...validInput,
+    text: '另一条被拒绝的记录。',
+    image1: '/tmp/b.jpg',
+  });
+  expect(next).toMatchObject({ isError: false });
+  expect(requests.at(-1)?.header['Idempotency-Key']).not.toBe(rejectedKey);
+
+  uploadThrows = true;
+  const thrown = await appendEntry({
+    ...validInput,
+    text: '上传抛错的记录。',
+    file1: '/tmp/x.pdf',
+  });
+  expect(thrown).toMatchObject({
+    isError: true,
+    structuredContent: { code: 'UNAVAILABLE', retryable: true },
+  });
+});
+
+it('surfaces local upload-state failures and second-cycle expiration', async () => {
+  failStorageReadAt = 2;
+  const readFailed = await appendEntry({
+    ...validInput,
+    text: '读状态失败。',
+    image1: '/tmp/a.jpg',
+  });
+  expect(readFailed.structuredContent).toMatchObject({ code: 'UNAVAILABLE', retryable: true });
+  expect(readFailed.content[0]?.text).toContain('无法读取附件上传状态');
+  expect(uploads).toStrictEqual([]);
+  failStorageReadAt = null;
+
+  uploadReply = (options) => options.success(uploadError(410, 'EXPIRED', false));
+  failStorageWriteAt = storageWriteCount + 2;
+  const advanceFailed = await appendEntry({
+    ...validInput,
+    text: '更新状态失败。',
+    image1: '/tmp/b.jpg',
+  });
+  expect(advanceFailed.structuredContent).toMatchObject({
+    code: 'UNAVAILABLE',
+    retryable: true,
+  });
+  expect(advanceFailed.content[0]?.text).toContain('无法更新附件上传状态');
+  failStorageWriteAt = null;
+
+  const secondUploadExpired = await appendEntry({
+    ...validInput,
+    text: '再次上传仍过期。',
+    image1: '/tmp/c.jpg',
+  });
+  expect(secondUploadExpired.structuredContent).toStrictEqual({
+    code: 'EXPIRED',
+    retryable: false,
+  });
+
+  uploadReply = (options, index) => {
+    options.success({
+      statusCode: 201,
+      data: JSON.stringify({
+        id: `media-${index}`,
+        kind: 'image',
+        name: 'x.jpg',
+        mime: 'image/jpeg',
+        bytes: 3,
+        hasThumb: false,
+        width: 1,
+        height: 2,
+      }),
+    });
+  };
+  let appendCalls = 0;
+  appendReply = (options) => {
+    appendCalls += 1;
+    options.success(requestError(410, 'EXPIRED', false));
+  };
+  failStorageWriteAt = storageWriteCount + 2;
+  const appendAdvanceFailed = await appendEntry({
+    ...validInput,
+    text: '追加时更新状态失败。',
+    image1: '/tmp/d.jpg',
+  });
+  expect(appendAdvanceFailed.structuredContent).toStrictEqual({
+    code: 'EXPIRED',
+    retryable: false,
+  });
+  expect(appendCalls).toBe(1);
+  failStorageWriteAt = null;
+
+  const appendSecondExpired = await appendEntry({
+    ...validInput,
+    text: '第二轮追加仍过期。',
+    image1: '/tmp/e.jpg',
+  });
+  expect(appendSecondExpired.structuredContent).toStrictEqual({
+    code: 'EXPIRED',
+    retryable: false,
+  });
+  expect(appendCalls).toBe(3);
+
+  const textOnlyExpired = await appendEntry({ ...validInput, text: '纯文字追加过期。' });
+  expect(textOnlyExpired.structuredContent).toStrictEqual({
+    code: 'EXPIRED',
+    retryable: false,
+  });
+
+  uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
+  const pending = await appendEntry({
+    ...validInput,
+    text: '需要保留键的过期记录。',
+    image1: '/tmp/f.jpg',
+  });
+  const pendingKey = pending.structuredContent?.retryKey;
+  expect(typeof pendingKey).toBe('string');
+  if (typeof pendingKey !== 'string') return;
+  uploadReply = (options) => options.success(uploadError(410, 'EXPIRED', false));
+  const finalExpired = await appendEntry({
+    ...validInput,
+    text: '需要保留键的过期记录。',
+    image1: '/tmp/f.jpg',
+    operation: pendingKey,
+  });
+  expect(finalExpired.structuredContent).toStrictEqual({
+    code: 'EXPIRED',
+    retryable: false,
+    retryKey: pendingKey,
+  });
 });

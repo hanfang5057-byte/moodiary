@@ -1,6 +1,13 @@
 import { afterAll, beforeEach, expect, it, vi } from 'vite-plus/test';
 import type { AppendEntryRequest } from '../../../../shared/contracts/journal.js';
-import { appendFingerprint, getOperationKey, releaseOperationKey } from './operation-key.js';
+import {
+  advanceUploadAttempt,
+  appendFingerprint,
+  getOperationKey,
+  getUploadAttempt,
+  mediaUploadKey,
+  releaseOperationKey,
+} from './operation-key.js';
 
 const request: AppendEntryRequest = {
   day: '2026-12-28',
@@ -73,6 +80,45 @@ beforeEach(() => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
+});
+
+it('tracks per-operation upload attempts without touching other pending keys', async () => {
+  const fingerprint = '0123456789abcdef';
+  stored = [
+    { fingerprint, key: 'op_x' },
+    { fingerprint, key: 'op_y', uploadAttempt: 2 },
+  ];
+  expect(await getUploadAttempt('A', 'op_x')).toStrictEqual({ ok: true, value: 0 });
+  expect(await getUploadAttempt('A', 'op_y')).toStrictEqual({ ok: true, value: 2 });
+  expect(await getUploadAttempt('A', 'missing')).toStrictEqual({ ok: true, value: 0 });
+  expect(await advanceUploadAttempt('A', 'op_x')).toStrictEqual({ ok: true, value: 1 });
+  expect(await advanceUploadAttempt('A', 'op_x')).toStrictEqual({ ok: true, value: 2 });
+  expect(stored).toStrictEqual([
+    { fingerprint, key: 'op_x', uploadAttempt: 2 },
+    { fingerprint, key: 'op_y', uploadAttempt: 2 },
+  ]);
+  expect(await advanceUploadAttempt('A', 'missing')).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  storageReadFails = true;
+  expect(await getUploadAttempt('A', 'op_x')).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  expect(await advanceUploadAttempt('A', 'op_x')).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  storageReadFails = false;
+  storageWriteFails = true;
+  expect(await advanceUploadAttempt('A', 'op_x')).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  storageWriteFails = false;
+  expect(mediaUploadKey('op_' + 'ab'.repeat(16), 0, 2)).toBe(`up_${'ab'.repeat(16)}_0_2`);
+  expect(mediaUploadKey('custom', 1, 0)).toBe('up_custom_1_0');
 });
 
 it('reuses a key for the same payload and creates one for different payloads', async () => {

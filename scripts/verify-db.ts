@@ -146,6 +146,8 @@ try {
       'select * from entries',
       append(a, 'x'),
       login('anonymous'),
+      "select p2_media_read_target('00000000-0000-4000-8000-000000000000','00000000-0000-4000-8000-000000000001')",
+      "select p2_media_cleanup('00000000-0000-4000-8000-000000000000','2030-01-01T00:00:00Z')",
     ])
       await assert.rejects(db.query(sql), /permission denied/);
     await db.exec('reset role');
@@ -203,8 +205,131 @@ try {
   await counts(53);
   assert.ok((await submit('new')).entryId);
   await counts(54);
+  const mediaNow = '2030-01-01T00:00:00Z';
+  const mediaExpires = '2030-01-02T00:00:00Z';
+  const media1 = '33333333-3333-4333-8333-333333333333';
+  const media2 = '44444444-4444-4444-8444-444444444444';
+  const mediaExpired = '66666666-6666-4666-8666-666666666666';
+  const mediaB = '77777777-7777-4777-8777-777777777777';
+  const json = async <T>(sql: string): Promise<T | null> =>
+    (await db.query<{ value: T | null }>(`select (${sql}) as value`)).rows[0]?.value ?? null;
+  const commitMedia = (
+    owner: string,
+    uploadKey: string,
+    digest: string,
+    id: string,
+    operationKey: string,
+    expiresAt: string,
+  ) =>
+    db.query<{ result: { created: boolean; media: unknown } }>(
+      `select p2_media_upload_commit(
+        $1, $2, $3, $4, $5, $6, 'image', 'photo.jpg', 'image/jpeg', 4, false, 100, 200, null,
+        $7::timestamptz, $8::timestamptz
+      ) as result`,
+      [owner, uploadKey, digest, id, operationKey, `media/${id}/original`, expiresAt, mediaNow],
+    );
+  assert.deepEqual(await json(`p2_media_cleanup('${a}','${mediaNow}')`), []);
+  assert.equal(await json(`p2_media_upload_lookup('${a}','up_a_1','dg_a_1','${mediaNow}')`), null);
+  const committed1 = await commitMedia(a, 'up_a_1', 'dg_a_1', media1, 'op_media_a', mediaExpires);
+  assert.deepEqual(committed1.rows[0]?.result, {
+    created: true,
+    media: {
+      id: media1,
+      kind: 'image',
+      name: 'photo.jpg',
+      mime: 'image/jpeg',
+      bytes: 4,
+      hasThumb: false,
+      width: 100,
+      height: 200,
+    },
+  });
+  const replayed = await json<{ id: string }>(
+    `p2_media_upload_lookup('${a}','up_a_1','dg_a_1','${mediaNow}')`,
+  );
+  assert.equal(replayed?.id, media1);
+  await assert.rejects(
+    db.query(`select p2_media_upload_lookup('${a}','up_a_1','dg_changed','${mediaNow}')`),
+    /KEY_CONFLICT/,
+  );
+  await assert.rejects(
+    commitMedia(a, 'up_a_1', 'dg_changed', media2, 'op_media_a', mediaExpires),
+    /KEY_CONFLICT/,
+  );
+  assert.equal(await json(`p2_media_read_target('${a}','${media1}')`), null);
+
+  const committed2 = await commitMedia(a, 'up_a_2', 'dg_a_2', media2, 'op_media_a', mediaExpires);
+  assert.equal(committed2.rows[0]?.result.created, true);
+  const mediaReceipt = await json<{ entryId: string }>(`p1_append(
+    '${a}', 'op_media_a', 'dg_append_media', '2029-12-31', null, '带媒体', '${mediaNow}',
+    array['${media2}']::uuid[]
+  )`);
+  assert.ok(mediaReceipt?.entryId);
+  const target = await json<{ objectKey: string; mime: string; hasThumb: boolean }>(
+    `p2_media_read_target('${a}','${media2}')`,
+  );
+  assert.deepEqual(target, {
+    objectKey: `media/${media2}/original`,
+    mime: 'image/jpeg',
+    bytes: 4,
+    hasThumb: false,
+  });
+  assert.equal(await json(`p2_media_read_target('${b}','${media2}')`), null);
+  const boundReplay = await json<{ id: string }>(
+    `p2_media_upload_lookup('${a}','up_a_2','dg_a_2','2031-01-01T00:00:00Z')`,
+  );
+  assert.equal(boundReplay?.id, media2);
+  await assert.rejects(
+    db.query(`select p2_media_upload_lookup('${a}','up_a_1','dg_a_1','2031-01-01T00:00:00Z')`),
+    /EXPIRED/,
+  );
+  assert.deepEqual(await json(`p2_media_cleanup('${a}','2031-01-01T00:00:00Z')`), [
+    `media/${media1}/original`,
+  ]);
+  await assert.rejects(
+    db.query(`select p2_media_upload_lookup('${a}','up_a_1','dg_a_1','2031-01-01T00:00:00Z')`),
+    /EXPIRED/,
+  );
+  assert.ok(await json(`p2_media_read_target('${a}','${media2}')`));
+
+  const expiredCommit = await commitMedia(
+    a,
+    'up_a_expired',
+    'dg_a_expired',
+    mediaExpired,
+    'op_media_expired',
+    '2029-12-31T00:00:00Z',
+  );
+  assert.equal(expiredCommit.rows[0]?.result.created, true);
+  await db.exec('reset role');
+  const entriesBeforeExpired = await scalar(
+    `select count(*)::text as id from entries where owner='${a}'`,
+  );
+  await db.exec('set role service_role');
+  await assert.rejects(
+    db.query(
+      `select p1_append('${a}','op_media_expired','dg','2029-12-31',null,'过期','${mediaNow}',array['${mediaExpired}']::uuid[])`,
+    ),
+    /EXPIRED/,
+  );
+  await db.exec('reset role');
+  assert.equal(
+    await scalar(`select count(*)::text as id from entries where owner='${a}'`),
+    entriesBeforeExpired,
+  );
+  await db.exec('set role service_role');
+  const mediaBCommit = await commitMedia(b, 'up_b_1', 'dg_b_1', mediaB, 'op_b_media', mediaExpires);
+  assert.equal(mediaBCommit.rows[0]?.result.created, true);
+  await assert.rejects(
+    db.query(
+      `select p1_append('${a}','op_cross','dg_cross','2029-12-31',null,'越权','${mediaNow}',array['${mediaB}']::uuid[])`,
+    ),
+    /NOT_FOUND/,
+  );
+  assert.ok((await json(`p2_media_read_target('${b}','${mediaB}')`)) === null);
+  assert.equal(await json(`p2_media_read_target('${a}','${mediaB}')`), null);
   process.stdout.write(
-    'Migration replay, access controls, operation recovery and receipt counts passed\n',
+    'Migration replay, access controls, operation recovery, media lifecycle and receipt counts passed\n',
   );
 } finally {
   await db.close();

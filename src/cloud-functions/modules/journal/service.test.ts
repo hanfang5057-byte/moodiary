@@ -35,6 +35,7 @@ function baseDeps(overrides: Partial<JournalDeps> = {}): JournalDeps {
     },
     digest: {
       sha256: (value) => `sha:${value}`,
+      sha256Bytes: (value) => `sha-bytes:${value.length}`,
     },
     clock: {
       nowMs: () => 1798369200000,

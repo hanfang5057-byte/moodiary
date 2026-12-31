@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { z } from 'zod';
 import { createErrorResponse, httpStatusForError, type ErrorCode } from '../shared/errors.js';
-import { MAX_IDEMPOTENCY_KEY_CODE_POINTS } from '../shared/limits.js';
+import {
+  MAX_IDEMPOTENCY_KEY_CODE_POINTS,
+  MAX_MEDIA_FILE_BYTES,
+  MAX_MEDIA_MULTIPART_OVERHEAD_BYTES,
+} from '../shared/limits.js';
 import { err, ok, type Result } from '../shared/result.js';
 import { codePointLength } from '../shared/text.js';
 
@@ -56,6 +60,55 @@ export async function readJsonBody<T>(
   }
   const parsed = schema.safeParse(input);
   return parsed.success ? ok(parsed.data) : err('INVALID_INPUT');
+}
+
+export interface MediaUploadForm {
+  readonly file: File;
+  readonly operationId: string;
+  readonly name: string;
+}
+
+export async function readMediaUploadForm(
+  request: Request,
+): Promise<Result<MediaUploadForm, ErrorCode>> {
+  const contentType = request.headers.get('content-type') ?? '';
+  if (!contentType.toLowerCase().startsWith('multipart/form-data')) {
+    return err('INVALID_INPUT');
+  }
+  const lengthHeader = request.headers.get('content-length');
+  if (lengthHeader !== null) {
+    if (!/^\d+$/.test(lengthHeader)) return err('INVALID_INPUT');
+    if (Number(lengthHeader) > MAX_MEDIA_FILE_BYTES + MAX_MEDIA_MULTIPART_OVERHEAD_BYTES) {
+      return err('TOO_LARGE');
+    }
+  }
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return err('INVALID_INPUT');
+  }
+  for (const key of form.keys()) {
+    if (key !== 'file' && key !== 'operationId' && key !== 'name') {
+      return err('INVALID_INPUT');
+    }
+  }
+  const files = form.getAll('file');
+  const operationIds = form.getAll('operationId');
+  const names = form.getAll('name');
+  const [file] = files;
+  const [operationId] = operationIds;
+  const [nameValue] = names;
+  if (file === undefined || typeof file === 'string') return err('INVALID_INPUT');
+  if (typeof operationId !== 'string') return err('INVALID_INPUT');
+  if (names.length > 1) return err('INVALID_INPUT');
+  if (nameValue !== undefined && typeof nameValue !== 'string') return err('INVALID_INPUT');
+  if (operationId.length === 0 || codePointLength(operationId) > MAX_IDEMPOTENCY_KEY_CODE_POINTS) {
+    return err('INVALID_INPUT');
+  }
+  if (files.length !== 1 || operationIds.length !== 1) return err('INVALID_INPUT');
+  if (file.size > MAX_MEDIA_FILE_BYTES) return err('TOO_LARGE');
+  return ok({ file, operationId, name: nameValue ?? file.name });
 }
 
 export async function handlePostJson<TInput, TOutput>(

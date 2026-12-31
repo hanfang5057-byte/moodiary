@@ -22,6 +22,7 @@
     "verify": "vp check && vp run typecheck && vp run arch:check && vp run check:directives && vp run test:coverage && vp run build && vp run smoke && vp run test:db"
   },
   "dependencies": {
+    "@edgeone/pages-blob": "0.0.21",
     "zod": "4.6.7"
   },
   "devDependencies": {

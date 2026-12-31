@@ -7,6 +7,7 @@ import type {
   SessionResponse,
 } from '../shared/contracts/identity.js';
 import type { AppendEntryRequest, AppendEntryResponse } from '../shared/contracts/journal.js';
+import type { Media, MediaFileQuery } from '../shared/contracts/media.js';
 import type {
   DayChangesRequest,
   DayChangesResponse,
@@ -26,6 +27,12 @@ import {
 } from './modules/identity/index.js';
 import { appendEntry, type JournalDeps } from './modules/journal/index.js';
 import {
+  readMedia,
+  uploadMedia,
+  type MediaDeps,
+  type MediaFileResult,
+} from './modules/media/index.js';
+import {
   readDay,
   readDayChanges,
   readMonth,
@@ -38,7 +45,10 @@ import { createCursorCodec } from './adapters/cursor-codec.js';
 import { createDataApi } from './adapters/data-api.js';
 import { createIdentityStore } from './adapters/identity-store.js';
 import { createJournalStore } from './adapters/journal-store.js';
+import { createMediaStore } from './adapters/media-store.js';
+import { createObjectStore } from './adapters/object-store.js';
 import { createReadingStore } from './adapters/reading-store.js';
+import { createIdGenerator } from './adapters/uuid.js';
 import { createWeChatIdentity } from './adapters/wechat.js';
 
 export interface P1Runtime {
@@ -67,6 +77,16 @@ export interface P1Runtime {
     authorization: string | null,
     input: SearchRequest,
   ) => Promise<Result<SearchResponse, ErrorCode>>;
+  readonly uploadMedia: (
+    authorization: string | null,
+    uploadKey: string,
+    operationKey: string,
+    input: { readonly name: string; readonly bytes: Uint8Array },
+  ) => Promise<Result<Media, ErrorCode>>;
+  readonly readMedia: (
+    authorization: string | null,
+    input: MediaFileQuery,
+  ) => Promise<Result<MediaFileResult, ErrorCode>>;
 }
 
 const runtimeConfigSchema = z.object({
@@ -115,6 +135,13 @@ export function createP1Runtime(
     store: createReadingStore(dataApi),
     cursor: createCursorCodec(config.P1_CURSOR_SECRET),
   };
+  const mediaDeps: MediaDeps = {
+    store: createMediaStore(dataApi),
+    objects: createObjectStore(),
+    clock: systemClock,
+    digest: sha256Digest,
+    ids: createIdGenerator(),
+  };
   return ok({
     createSession: (input) => createSession(identityDeps, input),
     readAccount: (authorization) =>
@@ -137,5 +164,11 @@ export function createP1Runtime(
       withSession(authDeps, authorization, (principal) =>
         searchEntries(readingDeps, principal, input),
       ),
+    uploadMedia: (authorization, uploadKey, operationKey, input) =>
+      withSession(authDeps, authorization, (principal) =>
+        uploadMedia(mediaDeps, principal, { uploadKey, operationKey, ...input }),
+      ),
+    readMedia: (authorization, input) =>
+      withSession(authDeps, authorization, (principal) => readMedia(mediaDeps, principal, input)),
   });
 }

@@ -8,6 +8,7 @@ export interface PageShellLayout {
   readonly menuRightInset: number;
   readonly safeAreaBottom: number;
   readonly contentHeight: number;
+  readonly windowWidth: number;
 }
 
 export function readPageShellLayout(): PageShellLayout {
@@ -27,5 +28,6 @@ export function readPageShellLayout(): PageShellLayout {
     menuRightInset,
     safeAreaBottom,
     contentHeight,
+    windowWidth: windowInfo.windowWidth,
   };
 }

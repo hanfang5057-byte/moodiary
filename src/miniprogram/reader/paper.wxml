@@ -22,4 +22,47 @@
 <template name="entry">
  <view class="time">{{item.time === null ? '时间未记' : item.time}}</view>
  <view class="body" style="{{textStyle}}"><text wx:if="{{!item.parts}}">{{item.text}}</text><text wx:else><block wx:for="{{item.parts}}" wx:for-item="part" wx:key="index"><text class="{{part.hit?'mark':''}}">{{part.value}}</text></block></text></view>
+ <view wx:if="{{item.images.length || item.others.length}}" class="entry-media">
+  <view wx:if="{{item.images.length === 1}}" class="media-single" bindtap="onMediaOpen" data-entry-id="{{item.entryId}}" data-media-id="{{item.images[0].id}}">
+   <image wx:if="{{item.images[0].src}}" class="media-single-image" src="{{item.images[0].src}}" mode="aspectFill" style="height:{{item.images[0].height}}px"/>
+   <view wx:else class="media-placeholder" style="height:{{item.images[0].height}}px"><text>{{item.images[0].statusText}}</text></view>
+  </view>
+  <view wx:elif="{{item.images.length > 1}}" class="media-grid">
+   <view wx:for="{{item.images}}" wx:for-item="tile" wx:key="id" class="media-tile" style="width:{{tile.height}}px;height:{{tile.height}}px;margin-right:{{tile.marginRight}}px" bindtap="onMediaOpen" data-entry-id="{{item.entryId}}" data-media-id="{{tile.id}}">
+    <image wx:if="{{tile.src}}" class="media-tile-image" src="{{tile.src}}" mode="aspectFill"/>
+    <view wx:else class="media-tile-placeholder"><text>{{tile.statusText}}</text></view>
+    <view wx:if="{{tile.overlay}}" class="media-more">{{tile.overlay}}</view>
+   </view>
+  </view>
+  <block wx:for="{{item.others}}" wx:for-item="other" wx:key="id">
+   <view wx:if="{{other.kind === 'video'}}" class="media-video" style="height:{{other.height}}px" bindtap="onMediaOpen" data-entry-id="{{item.entryId}}" data-media-id="{{other.id}}">
+    <view class="media-video-play">▶</view>
+    <view class="media-video-meta">
+     <text class="media-video-name">{{other.name}}</text>
+     <text class="media-video-sub">{{other.statusText ? other.statusText : other.durationText}}</text>
+    </view>
+   </view>
+   <view wx:elif="{{other.kind === 'audio'}}" class="media-audio">
+    <view class="media-audio-head">
+     <view class="media-audio-toggle" bindtap="onAudioToggle" data-media-id="{{other.id}}">{{other.playing ? '暂停' : '播放'}}</view>
+     <view class="media-audio-info">
+      <text class="media-audio-name">{{other.name}}</text>
+      <text class="media-audio-time">{{other.timeText}} / {{other.durationText}}</text>
+     </view>
+    </view>
+    <slider class="media-audio-slider" min="0" max="{{other.durationSec}}" step="1" value="{{other.currentSec}}" block-size="14" activeColor="#446f59" backgroundColor="#e4e9e1" bindchange="onAudioSeek" data-media-id="{{other.id}}"/>
+    <view class="media-audio-foot">
+     <view class="media-speed" bindtap="onAudioSpeed" data-media-id="{{other.id}}">{{other.speedLabel}}</view>
+     <text class="media-hint">{{other.statusText}}</text>
+    </view>
+   </view>
+   <view wx:else class="media-file" bindtap="onMediaOpen" data-entry-id="{{item.entryId}}" data-media-id="{{other.id}}">
+    <view class="media-file-badge">PDF</view>
+    <view class="media-file-info">
+     <text class="media-file-name">{{other.name}}</text>
+     <text class="media-file-meta">{{other.sizeText}} · {{other.statusText ? other.statusText : '点击打开'}}</text>
+    </view>
+   </view>
+  </block>
+ </view>
 </template>

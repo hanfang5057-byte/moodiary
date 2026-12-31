@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, expect, it, vi } from 'vite-plus/test';
 import { z } from 'zod';
 import type { Entry } from '../../../shared/contracts/journal.js';
+import type { Media } from '../../../shared/contracts/media.js';
 import type { TodayState } from '../../reader/model.js';
 
 vi.mock('../../config.js', () => ({
@@ -36,6 +37,25 @@ interface TodayPageOptions {
   onScrollToLower(this: TodayContext): Promise<void>;
   onScrollToUpper(this: TodayContext): Promise<void>;
   onRefreshNew(this: TodayContext): Promise<void>;
+  onMediaOpen(
+    this: TodayContext,
+    event: { currentTarget: { dataset: { entryId?: string; mediaId?: string } } },
+  ): Promise<void>;
+  onAudioToggle(
+    this: TodayContext,
+    event: { currentTarget: { dataset: { mediaId?: string } } },
+  ): Promise<void>;
+  onAudioSeek(
+    this: TodayContext,
+    event: {
+      currentTarget: { dataset: { mediaId?: string } };
+      detail: { value: number };
+    },
+  ): void;
+  onAudioSpeed(
+    this: TodayContext,
+    event: { currentTarget: { dataset: { mediaId?: string } } },
+  ): void;
 }
 
 interface RequestOptions {
@@ -131,6 +151,7 @@ let deferNextTick = false;
 let deferredNextTickCallback: (() => void) | null = null;
 let intervalCallback: (() => void) | null = null;
 let intervalCleared = 0;
+let observerCallback: ((result: { readonly id: string }) => void) | null = null;
 
 function bodyOf(options: RequestOptions): RequestBody {
   const raw: unknown = options.data === undefined ? {} : JSON.parse(options.data);
@@ -222,6 +243,20 @@ const fakeWx = {
     };
     return query;
   },
+  createIntersectionObserver() {
+    const observer = {
+      relativeToViewport() {
+        return observer;
+      },
+      observe(_selector: string, callback: (result: { readonly id: string }) => void) {
+        observerCallback = callback;
+      },
+      disconnect() {
+        observerCallback = null;
+      },
+    };
+    return observer;
+  },
 };
 
 vi.stubGlobal('Page', (options: TodayPageOptions) => {
@@ -286,6 +321,7 @@ beforeEach(async () => {
   deferredNextTickCallback = null;
   intervalCallback = null;
   intervalCleared = 0;
+  observerCallback = null;
 });
 
 afterAll(() => {
@@ -907,5 +943,108 @@ it('does not let an older unload clear a newer page that already started', async
   await page.onShow.call(newer);
   expect(requests.at(-1)?.url).toContain('/api/v1/days/changes');
   await page.onUnload.call(newer);
+  activeContext = null;
+});
+
+it('handles media previews, audio controls and nearby-entry loading', async () => {
+  await import('./index.js');
+  if (page === undefined) {
+    throw new Error('today page was not registered');
+  }
+  const image: Media = {
+    id: 'media-image',
+    kind: 'image',
+    name: 'photo.jpg',
+    mime: 'image/jpeg',
+    bytes: 100,
+    hasThumb: false,
+    width: 100,
+    height: 200,
+  };
+  const video: Media = {
+    id: 'media-video',
+    kind: 'video',
+    name: 'clip.mp4',
+    mime: 'video/mp4',
+    bytes: 200,
+    hasThumb: false,
+    width: 320,
+    height: 180,
+    durationMs: 3000,
+  };
+  const audio: Media = {
+    id: 'media-audio',
+    kind: 'audio',
+    name: 'note.m4a',
+    mime: 'audio/mp4',
+    bytes: 300,
+    hasThumb: false,
+    durationMs: 2000,
+  };
+  const file: Media = {
+    id: 'media-file',
+    kind: 'file',
+    name: 'report.pdf',
+    mime: 'application/pdf',
+    bytes: 400,
+    hasThumb: false,
+  };
+  dayReply = (options) => {
+    options.success({
+      statusCode: 200,
+      data: dayResponse([{ ...entry('m1'), media: [image, video, audio, file] }], {
+        before: null,
+        after: null,
+      }),
+    });
+  };
+  const context = makeContext();
+  activeContext = context;
+  const loading = page.onLoad.call(context);
+  await page.onShow.call(context);
+  await loading;
+  expect(context.data.view.phase).toBe('ready');
+  if (observerCallback === null) {
+    throw new Error('media observer was not registered');
+  }
+  observerCallback({ id: 'entry-m1' });
+  observerCallback({ id: 'entry-unknown' });
+  await flush();
+  await page.onMediaOpen.call(context, { currentTarget: { dataset: {} } });
+  await page.onMediaOpen.call(context, {
+    currentTarget: { dataset: { entryId: 'm1', mediaId: 'missing' } },
+  });
+  await page.onMediaOpen.call(context, {
+    currentTarget: { dataset: { entryId: 'm1', mediaId: 'media-file' } },
+  });
+  await page.onMediaOpen.call(context, {
+    currentTarget: { dataset: { entryId: 'm1', mediaId: 'media-image' } },
+  });
+  await page.onAudioToggle.call(context, { currentTarget: { dataset: {} } });
+  await page.onAudioToggle.call(context, {
+    currentTarget: { dataset: { mediaId: 'missing' } },
+  });
+  await page.onAudioToggle.call(context, {
+    currentTarget: { dataset: { mediaId: 'media-audio' } },
+  });
+  page.onAudioSeek.call(context, {
+    currentTarget: { dataset: {} },
+    detail: { value: 1 },
+  });
+  page.onAudioSeek.call(context, {
+    currentTarget: { dataset: { mediaId: 'media-audio' } },
+    detail: { value: 1 },
+  });
+  page.onAudioSpeed.call(context, {
+    currentTarget: { dataset: {} },
+  });
+  page.onAudioSpeed.call(context, {
+    currentTarget: { dataset: { mediaId: 'media-audio' } },
+  });
+  await page.onHide.call(context);
+  await page.onUnload.call(context);
+  await page.onMediaOpen.call(context, {
+    currentTarget: { dataset: { entryId: 'm1', mediaId: 'media-image' } },
+  });
   activeContext = null;
 });

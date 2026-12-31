@@ -5,4 +5,5 @@ export interface Clock {
 
 export interface Digest {
   sha256(value: string): string;
+  sha256Bytes(value: Uint8Array): string;
 }

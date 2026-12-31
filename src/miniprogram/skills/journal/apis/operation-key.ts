@@ -9,6 +9,7 @@ const MAX_PENDING_OPERATIONS = 50;
 const pendingOperationSchema = z.strictObject({
   fingerprint: z.string().length(16),
   key: z.string().min(1).max(128),
+  uploadAttempt: z.number().int().nonnegative().optional(),
 });
 
 const pendingSchema = z.array(pendingOperationSchema);
@@ -136,4 +137,38 @@ export function releaseOperationKey(account: string, key: string): Promise<void>
         stored.value.filter((item) => item.key !== key),
       );
   });
+}
+
+export function getUploadAttempt(
+  account: string,
+  key: string,
+): Promise<Result<number, 'UNAVAILABLE'>> {
+  return serialize(() => {
+    const stored = readPending(account);
+    if (!stored.ok) return stored;
+    const item = stored.value.find((entry) => entry.key === key);
+    return ok(item?.uploadAttempt ?? 0);
+  });
+}
+
+export function advanceUploadAttempt(
+  account: string,
+  key: string,
+): Promise<Result<number, 'UNAVAILABLE'>> {
+  return serialize(() => {
+    const stored = readPending(account);
+    if (!stored.ok) return stored;
+    const existing = stored.value.find((entry) => entry.key === key);
+    if (existing === undefined) return err('UNAVAILABLE');
+    const next = (existing.uploadAttempt ?? 0) + 1;
+    const written = writePending(
+      account,
+      stored.value.map((item) => (item.key === key ? { ...item, uploadAttempt: next } : item)),
+    );
+    return written.ok ? ok(next) : written;
+  });
+}
+
+export function mediaUploadKey(operationKey: string, attempt: number, index: number): string {
+  return `up_${operationKey.replace(/^op_/, '')}_${attempt}_${index}`;
 }

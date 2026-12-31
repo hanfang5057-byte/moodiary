@@ -1,10 +1,10 @@
 # 说一句日记 · Say a Line
 
-说一句日记让个人 Agent 代用户记录生活。用户对小微明确说出记录请求，工具登录后即可追加文字日记。用户打开小程序按日回看。正式域名已通过微信开发者工具登录、写入和回读验证，真实小微对话和真机验收待完成。
+说一句日记让个人 Agent 代用户记录生活。用户对小微明确说出记录请求，工具登录后即可追加文字日记，并支持连同图片、视频、音频和附件保存。用户打开小程序按日回看、预览图片视频、听音频或打开附件。正式域名已通过微信开发者工具登录、写入和回读验证，真实小微对话、多模态字段和真机验收待完成。
 
 [项目仓库](https://github.com/hanfang5057-byte/moodiary) · 母版基线：[demo-project@v1.3.0](https://github.com/hanfang5057-byte/demo-project/tree/547554786a288c6d191aa85e16ca0857104d94d4)。
 
-产品范围、Skyline 阅读体验、微信小微与服务端接口、数据交付及验收见 [开发文档](docs/development.md)。P0 的验证步骤、现有证据和阻塞项见 [P0 验证记录](docs/p0-verification.md)，P1 的交付物与平台事项见 [P1 验证记录](docs/p1-verification.md)，P2 的交付物、本地验证证据与真实环境阻塞见 [P2 验证记录](docs/p2-verification.md)。
+产品范围、Skyline 阅读体验、微信小微与服务端接口、数据交付及验收见 [开发文档](docs/development.md)。P0 的验证步骤、现有证据和阻塞项见 [P0 验证记录](docs/p0-verification.md)，P1 的交付物与平台事项见 [P1 验证记录](docs/p1-verification.md)，P2 的交付物、本地验证证据与真实环境阻塞见 [P2 验证记录](docs/p2-verification.md)，P3 见 [P3 验证记录](docs/p3-verification.md)，P4 见 [P4 验证记录](docs/p4-verification.md)。
 
 ## 本地开发
 
@@ -70,5 +70,12 @@ Makers 关联 GitHub 的 `main`，根目录为仓库根，构建命令 `npm run 
 从「回忆」按月份和日期查看第一段与记录数，点预览阅读当天全文。搜索提交后显示原文并突出命中词，进入详情定位到对应段落。返回时保留选日或搜索列表。「我的」目前提供账户概览和记录说明，偏好设置留在 P5。
 
 [P3 验证记录](docs/p3-verification.md)
+
+## P4 多媒体
+
+- 小微 `append_entry` 接受平台传入的 `image1`～`image9` 与 `file1`～`file9` 本地路径，最多 9 个附件；失败保留原操作键与重试信息，过期附件自动换上传键重传并保留追加操作键。
+- 服务端新增 `POST /api/v1/media/upload` 与 `GET /api/v1/media/file`，通过强一致私有 Blob 存储媒体对象；真实文件类型与大小由服务端校验，按账户鉴权并在追加事务中绑定，未绑定过期项随上传机会式清理。迁移位于 `src/db/migrations/0006_media.sql`。
+- 今天和详情页共用阅读器渲染图片、视频、音频和附件：近屏加载图片、多图显示顺序与余数、视频/图片原生预览、音频原位播放与倍速、PDF 原生打开。初始支持 JPEG、PNG、MP4、M4A、PDF，单文件 5 MB。
+- 验证命令与真实环境待办见 [P4 验证记录](docs/p4-verification.md)。
 
 协作约定见 [AGENTS.md](AGENTS.md)，母版设计取舍见 [DESIGN.md](DESIGN.md)。验证命令见 [package.json](package.json)，重要版本后可按需使用 [工程反思技能](.agents/skills/engineering-retrospective/SKILL.md)。

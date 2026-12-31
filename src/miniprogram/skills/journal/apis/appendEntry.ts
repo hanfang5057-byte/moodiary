@@ -3,12 +3,20 @@ import { z } from 'zod';
 import { daySchema, timeSchema } from '../../../../shared/datetime.js';
 import type { ErrorCode } from '../../../../shared/errors.js';
 import { isRetryableError } from '../../../../shared/errors.js';
-import { createApiClient } from '../../../api-client.js';
+import { createApiClient, type ApiFailure } from '../../../api-client.js';
 import { openSession } from '../../../auth.js';
 import { SERVICE_API_BASE } from '../../../config.js';
 import { textContent, type ToolResult } from '../../_shared/tool-result.js';
 import { parseAppendRequest } from '../contract.js';
-import { getOperationKey, releaseOperationKey } from './operation-key.js';
+import {
+  advanceUploadAttempt,
+  getOperationKey,
+  getUploadAttempt,
+  mediaUploadKey,
+  releaseOperationKey,
+} from './operation-key.js';
+
+const slotSchema = z.string().trim().min(1).max(1024).optional();
 
 const appendToolInputSchema = z.strictObject({
   operation: z
@@ -18,14 +26,55 @@ const appendToolInputSchema = z.strictObject({
   day: daySchema.optional(),
   time: timeSchema.nullable().optional(),
   text: z.string(),
-  resources: z.array(z.string().min(1)).max(9).optional(),
+  image1: slotSchema,
+  image2: slotSchema,
+  image3: slotSchema,
+  image4: slotSchema,
+  image5: slotSchema,
+  image6: slotSchema,
+  image7: slotSchema,
+  image8: slotSchema,
+  image9: slotSchema,
+  file1: slotSchema,
+  file2: slotSchema,
+  file3: slotSchema,
+  file4: slotSchema,
+  file5: slotSchema,
+  file6: slotSchema,
+  file7: slotSchema,
+  file8: slotSchema,
+  file9: slotSchema,
 });
+
+const imageFields = new Set([
+  'image1',
+  'image2',
+  'image3',
+  'image4',
+  'image5',
+  'image6',
+  'image7',
+  'image8',
+  'image9',
+]);
+const fileFields = new Set([
+  'file1',
+  'file2',
+  'file3',
+  'file4',
+  'file5',
+  'file6',
+  'file7',
+  'file8',
+  'file9',
+]);
+const mediaHint =
+  '附件请只使用平台提供的 image1…image9 / file1…file9 本地路径，最多 9 个且不能重复';
 
 const inputHints = new Map<string, string>([
   ['day', 'day 必须是真实日期 YYYY-MM-DD'],
   ['time', 'time 请使用 HH:mm，未指定时省略'],
   ['text', 'text 必须是去除首尾空白后 1–5000 个字符的正文'],
-  ['resources', '请省略 resources，当前仅支持文字'],
   ['operation', 'operation 首次请省略，重试用原 retryKey，明确另记才传 new'],
 ]);
 
@@ -62,20 +111,51 @@ function failure(
   };
 }
 
+function collectPaths(input: z.infer<typeof appendToolInputSchema>): string[] {
+  const paths: string[] = [];
+  if (input.image1 !== undefined) paths.push(input.image1);
+  if (input.image2 !== undefined) paths.push(input.image2);
+  if (input.image3 !== undefined) paths.push(input.image3);
+  if (input.image4 !== undefined) paths.push(input.image4);
+  if (input.image5 !== undefined) paths.push(input.image5);
+  if (input.image6 !== undefined) paths.push(input.image6);
+  if (input.image7 !== undefined) paths.push(input.image7);
+  if (input.image8 !== undefined) paths.push(input.image8);
+  if (input.image9 !== undefined) paths.push(input.image9);
+  if (input.file1 !== undefined) paths.push(input.file1);
+  if (input.file2 !== undefined) paths.push(input.file2);
+  if (input.file3 !== undefined) paths.push(input.file3);
+  if (input.file4 !== undefined) paths.push(input.file4);
+  if (input.file5 !== undefined) paths.push(input.file5);
+  if (input.file6 !== undefined) paths.push(input.file6);
+  if (input.file7 !== undefined) paths.push(input.file7);
+  if (input.file8 !== undefined) paths.push(input.file8);
+  if (input.file9 !== undefined) paths.push(input.file9);
+  return paths;
+}
+
+function fileDisplayName(path: string): string {
+  const base = path.trim().split(/[\\/]/).slice(-1).join('').trim();
+  return base.length === 0 ? '附件' : base;
+}
+
 export async function appendEntry(input: unknown = {}): Promise<ToolResult> {
   const parsedInput = appendToolInputSchema.safeParse(input);
   if (!parsedInput.success) {
-    const hints = parsedInput.error.issues.map(
-      (issue) => inputHints.get(String(issue.path[0])) ?? '请传入参数对象并去掉额外字段',
-    );
+    const hints = parsedInput.error.issues.map((issue) => {
+      const field = String(issue.path[0]);
+      return (
+        inputHints.get(field) ??
+        (imageFields.has(field) || fileFields.has(field)
+          ? mediaHint
+          : '请传入参数对象并去掉额外字段')
+      );
+    });
     return failure('INVALID_INPUT', `记录未提交：${hints.join('；')}。`);
   }
-  const resources = parsedInput.data.resources ?? [];
-  if (resources.length > 0) {
-    return failure(
-      'INVALID_INPUT',
-      '记录未提交：当前版本只支持文字，没有上传这些附件。请先询问用户是否只记录文字，确认后只传 text 和明确指定的日期或时间重试。',
-    );
+  const paths = collectPaths(parsedInput.data);
+  if (paths.length > 9 || new Set(paths).size !== paths.length) {
+    return failure('INVALID_INPUT', `记录未提交：${mediaHint}。`);
   }
   const parsed = parseAppendRequest({
     day: parsedInput.data.day,
@@ -122,29 +202,97 @@ export async function appendEntry(input: unknown = {}): Promise<ToolResult> {
     );
   }
   api.setToken(session.value.token);
-  const appended = await api.appendEntry(parsed.value, operation.value);
-  if (!appended.ok) {
-    if (retry || appended.error.retryable) {
+  const initialAttempt = await getUploadAttempt(account, operation.value);
+  if (!initialAttempt.ok) {
+    return failure(
+      'UNAVAILABLE',
+      '无法读取附件上传状态，记录尚未提交。请保留原操作键和原内容后重试。',
+      operation.value,
+    );
+  }
+  let attempt = initialAttempt.value;
+  const uploadFailure = async (error: ApiFailure): Promise<ToolResult> => {
+    if (retry || error.retryable) {
       return failure(
-        appended.error.code,
-        '原记录结果尚未确认。请保留原操作键和原内容，勿换键重发。',
+        error.code,
+        '记录未提交：上传附件时暂时失败。请保留原操作键和原内容后重试。',
         operation.value,
       );
     }
     await releaseOperationKey(account, operation.value);
-    return failure(appended.error.code);
+    return failure(error.code);
+  };
+  for (let cycle = 0; cycle < 2; cycle += 1) {
+    const mediaIds: string[] = [];
+    let refreshed = false;
+    for (const [index, path] of paths.entries()) {
+      const uploaded = await api.uploadMedia({
+        filePath: path,
+        operationId: operation.value,
+        uploadKey: mediaUploadKey(operation.value, attempt, index),
+        name: fileDisplayName(path),
+      });
+      if (!uploaded.ok) {
+        if (uploaded.error.code === 'EXPIRED') {
+          if (cycle === 0) {
+            const advanced = await advanceUploadAttempt(account, operation.value);
+            if (!advanced.ok) {
+              return failure(
+                'UNAVAILABLE',
+                '无法更新附件上传状态，记录尚未提交。请保留原操作键和原内容后重试。',
+                operation.value,
+              );
+            }
+            attempt = advanced.value;
+          }
+          refreshed = true;
+          break;
+        }
+        return uploadFailure(uploaded.error);
+      }
+      mediaIds.push(uploaded.value.id);
+    }
+    if (refreshed) continue;
+    const appended = await api.appendEntry({ ...parsed.value, mediaIds }, operation.value);
+    if (!appended.ok) {
+      if (appended.error.code === 'EXPIRED' && cycle === 0 && paths.length > 0) {
+        const advanced = await advanceUploadAttempt(account, operation.value);
+        if (advanced.ok) {
+          attempt = advanced.value;
+          continue;
+        }
+      }
+      if (retry || appended.error.retryable) {
+        return failure(
+          appended.error.code,
+          '原记录结果尚未确认。请保留原操作键和原内容，勿换键重发。',
+          operation.value,
+        );
+      }
+      await releaseOperationKey(account, operation.value);
+      return failure(appended.error.code);
+    }
+    await releaseOperationKey(account, operation.value);
+    const structuredContent: Record<string, unknown> = {
+      entryId: appended.value.entryId,
+      day: appended.value.day,
+    };
+    if (appended.value.day === session.value.today) {
+      structuredContent.path = '/pages/today/index';
+    }
+    return {
+      isError: false,
+      content: [textContent(`已记下 ${appended.value.day} 的记录。`)],
+      structuredContent,
+    };
+  }
+  if (retry) {
+    return failure(
+      'EXPIRED',
+      '记录未提交：附件上传已过期，请重新提供附件后再记录。',
+      operation.value,
+    );
   }
   await releaseOperationKey(account, operation.value);
-  const structuredContent: Record<string, unknown> = {
-    entryId: appended.value.entryId,
-    day: appended.value.day,
-  };
-  if (appended.value.day === session.value.today) {
-    structuredContent.path = '/pages/today/index';
-  }
-  return {
-    isError: false,
-    content: [textContent(`已记下 ${appended.value.day} 的记录。`)],
-    structuredContent,
-  };
+  return failure('EXPIRED', '记录未提交：附件上传已过期，请重新提供附件后再记录。');
 }

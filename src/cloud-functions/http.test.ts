@@ -9,10 +9,12 @@ import {
   readAuthorization,
   readIdempotencyKey,
   readJsonBody,
+  readMediaUploadForm,
   type RequestContext,
 } from './http.js';
 import { err, ok } from '../shared/result.js';
 import { errorResponseSchema } from '../shared/errors.js';
+import { MAX_MEDIA_FILE_BYTES } from '../shared/limits.js';
 
 function context(
   options: {
@@ -142,4 +144,147 @@ it('handles authorized GET responses and auth failures', async () => {
   expect(await failure.json()).toMatchObject({
     error: { code: 'SESSION_EXPIRED', retryable: false },
   });
+});
+
+function multipartRequest(
+  build: (form: FormData) => void,
+  options: { readonly headers?: Readonly<Record<string, string>>; readonly raw?: string } = {},
+): Request {
+  if (options.raw !== undefined) {
+    return new Request('https://api.example.test/api/v1/media/upload', {
+      method: 'POST',
+      headers: { 'content-type': 'multipart/form-data', ...options.headers },
+      body: options.raw,
+    });
+  }
+  const form = new FormData();
+  build(form);
+  const init: RequestInit = {
+    method: 'POST',
+    body: form,
+    ...(options.headers === undefined ? {} : { headers: options.headers }),
+  };
+  return new Request('https://api.example.test/api/v1/media/upload', init);
+}
+
+it('parses a single multipart file and required operation id', async () => {
+  const bytes = Uint8Array.from([1, 2, 3]);
+  const request = multipartRequest((form) => {
+    form.append('operationId', 'op_1');
+    form.append('name', '显示名.png');
+    form.append('file', new File([bytes], 'photo.png', { type: 'image/png' }));
+  });
+  const parsed = await readMediaUploadForm(request);
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  expect(parsed.value.operationId).toBe('op_1');
+  expect(parsed.value.name).toBe('显示名.png');
+  expect(parsed.value.file.name).toBe('photo.png');
+  expect(new Uint8Array(await parsed.value.file.arrayBuffer())).toStrictEqual(bytes);
+
+  const fallback = await readMediaUploadForm(
+    multipartRequest((form) => {
+      form.append('operationId', 'op_2');
+      form.append('file', new File([bytes], 'fallback.png'));
+    }),
+  );
+  expect(fallback).toMatchObject({ ok: true, value: { name: 'fallback.png' } });
+  const withLength = await readMediaUploadForm(
+    multipartRequest(
+      (form) => {
+        form.append('operationId', 'op_3');
+        form.append('file', new File([bytes], 'length.png'));
+      },
+      { headers: { 'content-length': '10' } },
+    ),
+  );
+  expect(withLength).toMatchObject({ ok: true });
+});
+
+it('rejects malformed, oversized and ambiguous multipart uploads', async () => {
+  expect(
+    await readMediaUploadForm(
+      new Request('https://api.example.test/api/v1/media/upload', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      }),
+    ),
+  ).toStrictEqual(err('INVALID_INPUT'));
+  expect(
+    await readMediaUploadForm(
+      new Request('https://api.example.test/api/v1/media/upload', { method: 'POST' }),
+    ),
+  ).toStrictEqual(err('INVALID_INPUT'));
+  expect(
+    await readMediaUploadForm(multipartRequest(() => {}, { headers: { 'content-length': 'abc' } })),
+  ).toStrictEqual(err('INVALID_INPUT'));
+  expect(
+    await readMediaUploadForm(
+      multipartRequest(() => {}, {
+        headers: { 'content-length': String(MAX_MEDIA_FILE_BYTES + 64 * 1024 + 1) },
+      }),
+    ),
+  ).toStrictEqual(err('TOO_LARGE'));
+  expect(await readMediaUploadForm(multipartRequest(() => {}, { raw: 'broken' }))).toStrictEqual(
+    err('INVALID_INPUT'),
+  );
+
+  const validFile = new File([Uint8Array.from([1])], 'photo.png');
+  const cases: Array<(form: FormData) => void> = [
+    (form) => {
+      form.append('operationId', 'op');
+      form.append('file', validFile);
+      form.append('extra', 'x');
+    },
+    (form) => {
+      form.append('operationId', 'op');
+    },
+    (form) => {
+      form.append('operationId', 'op');
+      form.append('file', 'not-a-file');
+    },
+    (form) => {
+      form.append('file', validFile);
+    },
+    (form) => {
+      form.append('operationId', 'op');
+      form.append('operationId', 'op2');
+      form.append('file', validFile);
+    },
+    (form) => {
+      form.append('operationId', '   ');
+      form.append('name', 'a');
+      form.append('name', 'b');
+      form.append('file', validFile);
+    },
+    (form) => {
+      form.append('operationId', 'x'.repeat(129));
+      form.append('file', validFile);
+    },
+    (form) => {
+      form.append('operationId', 'op');
+      form.append('name', 'a');
+      form.append('name', 'b');
+      form.append('file', validFile);
+    },
+    (form) => {
+      form.append('operationId', 'op');
+      form.append('file', validFile);
+      form.append('file', validFile);
+    },
+    (form) => {
+      form.append('operationId', 'op');
+      form.append('name', new File([Uint8Array.from([1])], 'name.txt'));
+      form.append('file', validFile);
+    },
+    (form) => {
+      form.append('operationId', 'op');
+      form.append('file', new File([new Uint8Array(MAX_MEDIA_FILE_BYTES + 1)], 'big.bin'));
+    },
+  ];
+  for (const build of cases) {
+    const result = await readMediaUploadForm(multipartRequest(build));
+    expect(result.ok).toBe(false);
+  }
 });

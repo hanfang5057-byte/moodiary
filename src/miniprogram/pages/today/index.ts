@@ -20,6 +20,17 @@ import {
   type ReadingPosition,
 } from '../../reader/position.js';
 import { TodayController } from '../../reader/today-controller.js';
+import {
+  locateMediaView,
+  mediaContentWidth,
+  mediaViewPatch,
+  MediaController,
+  observeEntryMedia,
+  resolveEntryMedia,
+  toEntryMediaView,
+  type EntryMediaView,
+  type MediaVisibilityObserver,
+} from '../../reader/media.js';
 
 const MIN_READER_HEIGHT = 160;
 const NOTEBOOK_VERTICAL_INSET = 53;
@@ -36,11 +47,12 @@ interface TodayPageData {
   readerHeight: number;
   scrollTop: number;
   scrollIntoView: string;
+  entryViews: EntryMediaView[];
 }
 
 interface TodayPageInstance {
   data: TodayPageData;
-  setData(patch: Partial<TodayPageData>, callback?: () => void): void;
+  setData(patch: Record<string, unknown>, callback?: () => void): void;
 }
 
 let controller: TodayController | null = null;
@@ -55,6 +67,33 @@ let pendingTarget: ScrollTarget | null = null;
 let correctingScroll = false;
 let currentScrollTop = 0;
 let pageEpoch = 0;
+let activePage: TodayPageInstance | null = null;
+let mediaWidth = 324;
+let mediaObserver: MediaVisibilityObserver | null = null;
+const mediaController = new MediaController({
+  onChange(mediaId, state) {
+    if (activePage === null) return;
+    applyMediaUpdate(activePage, mediaId, state);
+  },
+});
+
+function applyMediaUpdate(
+  page: TodayPageInstance,
+  mediaId: string,
+  state: Parameters<typeof mediaViewPatch>[2],
+): void {
+  page.setData(mediaViewPatch(page.data.entryViews, mediaId, state));
+}
+
+function rememberActivePage(page: TodayPageInstance): void {
+  activePage = page;
+}
+
+function setupMediaObserver(page: TodayPageInstance): void {
+  mediaObserver?.disconnect();
+  if (page.data.view.phase !== 'ready') return;
+  mediaObserver = observeEntryMedia(() => page.data.entryViews, mediaController);
+}
 
 interface ControllerRequest {
   readonly controller: TodayController;
@@ -96,12 +135,14 @@ async function applyView(page: TodayPageInstance, state: TodayState): Promise<vo
     navTitle: title,
     dayHeading: state.day === '' ? '' : formatDayHeading(state.day),
     label: state.day === '' ? page.data.label : dateLabel(state.day),
+    entryViews: state.entries.map((entry) => toEntryMediaView(entry, mediaController, mediaWidth)),
   };
   if (dayChanged) {
     patch.scrollTop = 0;
     pendingTarget = null;
   }
   page.setData(patch);
+  setupMediaObserver(page);
   if (state.authExpired) {
     stopPolling();
   }
@@ -156,6 +197,8 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
   const epoch = ++pageEpoch;
   stopPolling();
   pendingTarget = null;
+  mediaController.setApi(null);
+  mediaController.reset();
   if (SERVICE_API_BASE === null) {
     await applyView(page, blockedState('尚未配置服务地址，暂时无法读取日记。'));
     initialized = true;
@@ -174,6 +217,7 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
     return;
   }
   const session = opened.value;
+  mediaController.setApi(api);
   const source = new TodayController({
     api,
     positions: wxPositionStore,
@@ -261,6 +305,10 @@ function resetPageState(): void {
   currentScrollTop = 0;
   pageEpoch += 1;
   stopPolling();
+  if (mediaObserver !== null) {
+    mediaObserver.disconnect();
+    mediaObserver = null;
+  }
 }
 
 Page({
@@ -278,9 +326,14 @@ Page({
     readerHeight: 0,
     scrollTop: 0,
     scrollIntoView: '',
+    entryViews: [],
   },
   async onLoad() {
+    activePage = null;
+    mediaController.reset();
+    rememberActivePage(this);
     const layout = readPageShellLayout();
+    mediaWidth = mediaContentWidth(layout.windowWidth);
     const scrollHeight = Math.max(MIN_READER_HEIGHT, layout.contentHeight);
     this.setData({
       // The session supplies the authoritative date. Show Beijing time while it opens.
@@ -308,11 +361,14 @@ Page({
   async onHide() {
     visible = false;
     stopPolling();
+    mediaController.suspendAudio();
     await persistPosition(controller);
   },
   async onUnload() {
     visible = false;
     stopPolling();
+    activePage = null;
+    mediaController.reset();
     const epoch = ++pageEpoch;
     const source = controller;
     controller = null;
@@ -382,5 +438,45 @@ Page({
     }
     const state = await request.controller.refreshNew();
     await applyRequestResult(this, request, state);
+  },
+  async onMediaOpen(event: {
+    readonly currentTarget: {
+      readonly dataset: { readonly entryId?: string; readonly mediaId?: string };
+    };
+  }) {
+    const entryId = event.currentTarget.dataset.entryId ?? '';
+    const mediaId = event.currentTarget.dataset.mediaId ?? '';
+    if (entryId === '' || mediaId === '') return;
+    const target = resolveEntryMedia(this.data.entryViews, entryId, mediaId);
+    if (target === null) return;
+    if (target.media.kind === 'file') {
+      await mediaController.openFile(target.media);
+      return;
+    }
+    await mediaController.preview(target.entry.allMedia, mediaId);
+  },
+  async onAudioToggle(event: {
+    readonly currentTarget: { readonly dataset: { readonly mediaId?: string } };
+  }) {
+    const mediaId = event.currentTarget.dataset.mediaId ?? '';
+    if (mediaId === '') return;
+    const location = locateMediaView(this.data.entryViews, mediaId);
+    if (location === null) return;
+    await mediaController.toggleAudio(location.view);
+  },
+  onAudioSeek(event: {
+    readonly currentTarget: { readonly dataset: { readonly mediaId?: string } };
+    readonly detail: { readonly value: number };
+  }) {
+    const mediaId = event.currentTarget.dataset.mediaId ?? '';
+    if (mediaId === '') return;
+    mediaController.seekAudio(mediaId, event.detail.value);
+  },
+  onAudioSpeed(event: {
+    readonly currentTarget: { readonly dataset: { readonly mediaId?: string } };
+  }) {
+    const mediaId = event.currentTarget.dataset.mediaId ?? '';
+    if (mediaId === '') return;
+    mediaController.cycleSpeed(mediaId);
   },
 });
