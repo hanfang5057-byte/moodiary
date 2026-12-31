@@ -38,7 +38,7 @@ export function shift(month: string, delta: number) {
 export function highlight(text: string, query: string) {
   const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return text
-    .split(new RegExp('(' + literal + ')', 'gi'))
+    .split(new RegExp('(' + literal + ')', 'g'))
     .map((value, index) => ({ value, hit: index % 2 === 1, index }));
 }
 

@@ -16,6 +16,15 @@ import {
 
 type Direction = 'initial' | 'before' | 'after';
 const preset = FONT_PRESETS.standard;
+
+function nextTick(): Promise<void> {
+  return new Promise((resolve) => {
+    wx.nextTick(() => {
+      resolve();
+    });
+  });
+}
+
 export const page = registerPage({
   data: {
     height: 0,
@@ -25,6 +34,8 @@ export const page = registerPage({
     anchor: '',
     target: '',
     scrollTop: 0,
+    retryAnchor: '',
+    retryOffset: 0,
     label: null as ReturnType<typeof dateLabel> | null,
     view: initialTodayState(),
     error: '',
@@ -35,7 +46,13 @@ export const page = registerPage({
     const day = daySchema.safeParse(options.day);
     const anchor = entryIdSchema.optional().safeParse(options.anchor);
     const height = readPageShellLayout().contentHeight;
-    this.setData({ height, readerHeight: height - 53, scrollTop: 0 });
+    this.setData({
+      height,
+      readerHeight: height - 53,
+      scrollTop: 0,
+      retryAnchor: '',
+      retryOffset: 0,
+    });
     if (!day.success || !anchor.success) {
       this.setData({ error: '这篇日记已不可用' });
       return;
@@ -60,7 +77,7 @@ export const page = registerPage({
     if (busy || cursor === null || !day) return;
     this.setData({ busy: true, error: '', target: '' });
     let saved: ReadingPosition | null = null;
-    if (direction === 'before') {
+    if (direction !== 'initial') {
       try {
         const measurement = await measureReader();
         saved = pickReadingPosition(
@@ -72,22 +89,36 @@ export const page = registerPage({
         saved = null;
       }
     }
+    const retryAnchor = direction === 'initial' ? this.data.retryAnchor : '';
+    const retryOffset = direction === 'initial' ? this.data.retryOffset : 0;
+    const requestAnchor = retryAnchor || anchor;
+    const retryPosition = retryAnchor === '' ? null : { entryId: retryAnchor, offset: retryOffset };
     const connection = await connect();
     const result = connection.ok
       ? await connection.value.readDay({
           day,
           cursor,
-          anchorId: cursor ? undefined : anchor || undefined,
+          anchorId: cursor ? undefined : requestAnchor || undefined,
         })
       : connection;
     if (!result.ok) {
       if (result.error.code === 'NOT_FOUND') {
-        this.setData({ day: '', busy: false, view: initialTodayState() });
+        this.setData({
+          day: '',
+          busy: false,
+          view: initialTodayState(),
+          retryAnchor: '',
+          retryOffset: 0,
+        });
         return;
       }
+      const stale = result.error.code === 'CURSOR_STALE';
       this.setData({
         busy: false,
-        retry: result.error.code === 'CURSOR_STALE' ? 'initial' : direction,
+        retry: stale ? 'initial' : direction,
+        ...(stale && saved !== null
+          ? { retryAnchor: saved.entryId, retryOffset: saved.offset }
+          : {}),
         error: failureMessage(result.error),
       });
       return;
@@ -101,7 +132,7 @@ export const page = registerPage({
           : applyNewer(view, batch);
     const target =
       direction === 'initial'
-        ? anchor
+        ? requestAnchor
         : direction === 'before' && saved === null
           ? view.entries[0]?.entryId
           : '';
@@ -113,6 +144,7 @@ export const page = registerPage({
           error: next.pageError,
           retry: 'initial',
           target: target ? 'entry-' + target : '',
+          ...(direction === 'initial' ? { retryAnchor: '', retryOffset: 0 } : {}),
         },
         () => resolve(),
       );
@@ -120,12 +152,23 @@ export const page = registerPage({
     if (direction === 'before' && saved !== null) {
       await this.restoreAnchor(saved);
     }
+    if (retryPosition !== null) {
+      await nextTick();
+      await this.restoreAnchor(retryPosition);
+    }
   },
   async restoreAnchor(position: ReadingPosition) {
     try {
       const measurement = await measureReader();
       const next = scrollTopForTarget(measurement, position);
-      if (next !== null) {
+      if (next === null || next === measurement.scrollTop) {
+        return;
+      }
+      if (this.data.scrollTop === next) {
+        this.setData({ scrollTop: measurement.scrollTop }, () => {
+          this.setData({ scrollTop: next });
+        });
+      } else {
         this.setData({ scrollTop: next });
       }
     } catch {

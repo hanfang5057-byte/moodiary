@@ -50,14 +50,19 @@ beforeEach(() => {
   api.readDay.mockResolvedValue(ok(batch));
   api.searchEntries.mockResolvedValue(ok({ items: [entry], next: null }));
 });
-it('uses Monday-first UTC calendar dates and literal mixed case highlights', () => {
+it('uses Monday-first UTC calendar dates and literal case-sensitive highlights', () => {
   expect(grid('2024-02', [])).toHaveLength(32);
   expect(shift('2026-12', 1)).toBe('2027-01');
   expect(
     highlight('a.*A.*', 'a.*')
       .filter((p) => p.hit)
       .map((p) => p.value),
-  ).toEqual(['a.*', 'A.*']);
+  ).toEqual(['a.*']);
+  expect(
+    highlight('a.*A.*', 'A.*')
+      .filter((p) => p.hit)
+      .map((p) => p.value),
+  ).toEqual(['A.*']);
 });
 it('reads account and reports missing configuration and login failures', async () => {
   const p = mount(account);
@@ -245,13 +250,83 @@ it('keeps the reading anchor when older entries are prepended', async () => {
   await p.restoreAnchor({ entryId: 'missing', offset: 0 });
   expect(p.data.scrollTop).toBe(428);
 
+  measurements.push([
+    { top: 100, bottom: 500, scrollTop: 428 },
+    [{ id: 'entry-1-id', top: 100, bottom: 180 }],
+  ]);
+  await p.restoreAnchor({ entryId: '1-id', offset: 0 });
+  expect(p.data.scrollTop).toBe(428);
+
+  measurements.push([
+    { top: 100, bottom: 500, scrollTop: 300 },
+    [{ id: 'entry-1-id', top: 0, bottom: 80 }],
+  ]);
+  await p.restoreAnchor({ entryId: '1-id', offset: 0 });
+  expect(p.data.scrollTop).toBe(200);
+
+  measurements.push([
+    { top: 100, bottom: 500, scrollTop: 300 },
+    [{ id: 'entry-1-id', top: 0, bottom: 80 }],
+  ]);
+  await p.restoreAnchor({ entryId: '1-id', offset: 0 });
+  expect(p.data.scrollTop).toBe(200);
+
   vi.stubGlobal('wx', {
     createSelectorQuery() {
       throw new Error('measure failed');
     },
   });
   await p.restoreAnchor({ entryId: '1-id', offset: 0 });
-  expect(p.data.scrollTop).toBe(428);
+  expect(p.data.scrollTop).toBe(200);
+});
+it('reloads a stale detail page from the current reading anchor', async () => {
+  const p = mount(detail);
+  api.readDay.mockResolvedValueOnce(ok({ ...batch, before: 'b', after: 'a' }));
+  await p.onLoad({ day });
+  const measurements: unknown[] = [
+    [{ top: 100, bottom: 500, scrollTop: 200 }, [{ id: 'entry-1-id', top: 140, bottom: 220 }]],
+    [{ top: 100, bottom: 500, scrollTop: 100 }, [{ id: 'entry-1-id', top: 100, bottom: 180 }]],
+  ];
+  vi.stubGlobal('wx', {
+    nextTick(callback: () => void) {
+      callback();
+    },
+    createSelectorQuery() {
+      const query = {
+        select() {
+          return query;
+        },
+        selectAll() {
+          return query;
+        },
+        fields() {
+          return query;
+        },
+        boundingClientRect() {
+          return query;
+        },
+        exec(callback: (result: unknown) => void) {
+          callback(measurements.shift());
+          return query;
+        },
+      };
+      return query;
+    },
+  });
+  api.readDay.mockResolvedValueOnce(stale);
+  await p.older();
+  expect(p.data.error).toContain('已变化');
+  expect(p.data.retry).toBe('initial');
+  expect(p.data.retryAnchor).toBe('1-id');
+  expect(p.data.retryOffset).toBe(40);
+  api.readDay.mockResolvedValueOnce(ok({ ...batch, before: null, after: null }));
+  await p.onRetry();
+  expect(api.readDay).toHaveBeenLastCalledWith({ day, anchorId: '1-id' });
+  expect(p.data.retryAnchor).toBe('');
+  expect(p.data.retryOffset).toBe(0);
+  expect(p.data.target).toBe('entry-1-id');
+  expect(p.data.scrollTop).toBe(60);
+  expect(measurements).toHaveLength(0);
 });
 it('distinguishes missing anchors from stale snapshots', async () => {
   const p = mount(detail);
