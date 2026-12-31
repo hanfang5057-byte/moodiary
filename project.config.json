@@ -2,5 +2,6 @@
   "miniprogramRoot": "dist/miniprogram/",
   "compileType": "miniprogram",
   "projectname": "little-days",
+  "setting": { "urlCheck": true },
   "appid": "wx08079d7701455697"
 }
