@@ -25,7 +25,7 @@ interface RequestOptions {
   url: string;
   header: Record<string, string>;
   data?: string;
-  success(result: { statusCode: number; data: unknown }): void;
+  success(result: { statusCode: number; data: unknown; header?: Record<string, string> }): void;
   fail(error: { errMsg: string }): void;
 }
 
@@ -42,7 +42,7 @@ let storageFails = false;
 let randomFails = false;
 let randomCounter = 0;
 
-vi.stubGlobal('wx', {
+const original = {
   login(options: {
     success(result: { code?: string }): void;
     fail(error: { errMsg: string }): void;
@@ -91,7 +91,8 @@ vi.stubGlobal('wx', {
     new Uint8Array(buffer).fill(randomCounter);
     options.success({ randomValues: buffer });
   },
-});
+};
+vi.stubGlobal('wx', original);
 
 beforeEach(() => {
   requests = [];
@@ -347,4 +348,78 @@ it('never replaces a retry key when login or storage fails', async () => {
   storageFails = true;
   expect((await appendEntry(retry)).content[0]?.text).toContain('尚未确认');
   expect(requests.every((item) => item.url.endsWith('/session'))).toBe(true);
+});
+
+it.each([{ time: null }, { time: null, resources: [] }])(
+  'sends unknown time as null for %j',
+  async (fields) => {
+    const input = { day: validInput.day, text: "今天开发了de'v", ...fields };
+    expect(await appendEntry(input)).toMatchObject({ isError: false });
+    expect(requests).toHaveLength(2);
+    expect(JSON.parse(requests.at(-1)?.data ?? '{}')).toStrictEqual({
+      day: input.day,
+      text: input.text,
+      time: null,
+      mediaIds: [],
+    });
+  },
+);
+
+it.each([
+  [{ day: validInput.day, text: validInput.text, time: '8:00' }, 'time'],
+  [{ ...validInput, time: 'null' }, 'time'],
+  [{ ...validInput, time: '' }, 'time'],
+  [{ ...validInput, day: '2026-02-29' }, 'day'],
+  [{ ...validInput, text: '   ' }, 'text'],
+  [{ ...validInput, resources: null }, 'resources'],
+  [{ ...validInput, operation: '' }, 'operation'],
+  [{ ...validInput, operation: null }, 'operation'],
+  [{ ...validInput, query: 'private' }, '额外字段'],
+] as const)('identifies invalid input %j without echoing data', async (input, field) => {
+  const result = await appendEntry(input);
+  expect(result.structuredContent).toStrictEqual({ code: 'INVALID_INPUT', retryable: false });
+  expect(result.content[0]?.text).toContain(field);
+  expect(result.content[0]?.text).not.toContain('private');
+  expect(requests).toStrictEqual([]);
+});
+
+it.each([{}, { day: validInput.day }, { time: '00:00' }])(
+  'passes only supplied date fields %j',
+  async (fields) => {
+    const body = { text: '记录', ...fields };
+    expect(await appendEntry(body)).toMatchObject({ isError: false });
+    expect(JSON.parse(requests.at(-1)?.data ?? '{}')).toStrictEqual({ ...body, mediaIds: [] });
+  },
+);
+
+it('uses a fresh login request UUID without wx.getRandomValues and preserves the retry key', async () => {
+  vi.stubGlobal('wx', { ...original, getRandomValues: undefined });
+  try {
+    let id = 'req_12345678-1234-4234-8234-123456789abc';
+    sessionReply = (o) =>
+      o.success({ statusCode: 200, data: sessionResponse, header: { 'x-request-id': id } });
+    appendReply = (o) => o.fail({ errMsg: 'timeout' });
+    const key = 'op_12345678123442348234123456789abc';
+    expect(await appendEntry(validInput)).toMatchObject({ structuredContent: { retryKey: key } });
+    id = 'req_00000000-0000-4000-8000-000000000000';
+    expect(await appendEntry({ ...validInput, operation: key })).toMatchObject({
+      structuredContent: { retryKey: key },
+    });
+    expect(
+      requests.filter((o) => o.url.endsWith('/append')).map((o) => o.header['Idempotency-Key']),
+    ).toStrictEqual([key, key]);
+    sessionReply = (o) => o.success({ statusCode: 200, data: sessionResponse });
+    expect((await appendEntry({ ...validInput, text: 'no header' })).content[0]?.text).toContain(
+      '生成',
+    );
+    sessionReply = (o) =>
+      o.success({ statusCode: 200, data: sessionResponse, header: { 'X-Request-Id': id } });
+    id = 'malformed';
+    expect((await appendEntry({ ...validInput, text: 'another' })).content[0]?.text).toContain(
+      '生成',
+    );
+    expect(requests.at(-1)?.url).toMatch(/session$/);
+  } finally {
+    vi.stubGlobal('wx', original);
+  }
 });

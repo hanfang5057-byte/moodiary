@@ -1,8 +1,8 @@
 {
-  "name": "little-days",
+  "name": "say-a-line",
   "version": "0.1.0",
   "private": true,
-  "description": "Little Days is a read-only diary for everyday moments recorded by your personal agent.",
+  "description": "Say a Line is a read-only diary for everyday moments recorded by your personal agent.",
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit && tsc -p src/shared && tsc -p src/miniprogram && tsc -p tsconfig.tests.json",

@@ -112,7 +112,7 @@ try {
     alter table sessions add column scope text, add column issued_revision integer default 0;
   `);
   const legacy = await scalar(
-    "insert into accounts(app_id,openid) values ('test','a') returning id",
+    "insert into accounts(app_id,openid,zone) values ('test','a','UTC') returning id",
   );
   await db.query(
     "insert into sessions(token_hash,account_id,scope,expires_at) values ('legacy',$1,'reader',now()+interval '1 hour')",
@@ -121,6 +121,7 @@ try {
   for (const sql of scripts.slice(upgrade)) await db.exec(sql);
   const a = await scalar(login('a'));
   assert.equal(a, legacy);
+  assert.equal(await scalar("select p1_session_lookup('a')->>'zone' as id"), 'Asia/Shanghai');
   assert.equal(
     await scalar(
       "select count(*)::text as id from information_schema.columns where table_schema='public' and table_name in ('accounts','sessions') and column_name in ('scope','issued_revision','revision','write_enabled')",

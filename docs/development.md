@@ -1,4 +1,4 @@
-# 小满日记 Little Days 开发与交付契约
+# 说一句日记 Say a Line 开发与交付契约
 
 本文定义目标行为和首版联调草案。已确认的方向包括小微代记、用户只读、按日连续阅读、Skyline、微信原生能力优先。服务端按 EdgeOne Makers 设计。接口字段、限额、时区策略和发布条件是工程提案，尚未上线。当前能力见 [README](../README.md)。实现后以共享 Schema、迁移和契约测试维护字段细节，本文保留跨端语义、决策和验收场景。
 
@@ -8,12 +8,12 @@
 
 ## 1. 一次记录的边界
 
-用户在微信中明确要求小微记一件事。小微整理出忠于原话的记录，调用 Skill。工具独立登录，服务端从会话确定账户，事务提交后小微才说「已记下」。用户不必先打开阅读页，之后可在小程序里按日回看。
+用户在微信中明确要求小微记一件事。小微默认用用户的口吻轻润色，保留事实和语气，按明确要求照录。重试复用首次成稿。工具独立登录，服务端从会话确定账户，事务提交后小微才说「已记下」。用户不必先打开阅读页，之后可在小程序里按日回看。
 
 - 一次确认写入一条 Entry，可含换行和有序媒体。一天是同一归属日的一组 Entry。没有每日文章、空白日记行、总结任务或固定页数。
 - 小程序用户能读原文、调整偏好、导出和反馈。没有手写入口、编辑、删除单条、长按操作菜单。首版 Skill 只追加，不开放读全库、改写、删除。隐私权请求另行处理。
 - 不监听微信聊天，不默认保存整段对话，不从其他记录推断隐私。小微负责语言理解，后端无需再次调用模型。
-- 事件发生时间与服务端入库时间分开。建议首版账户使用固定 IANA 时区，默认 Asia/Shanghai，首次使用时说明。相对日期按用户说话时刻和账户时区解析，重试跨日不重算。只有日期就显示「时间未记」，不编造午夜。按归属日、已知时间升序、未知时间最后、同刻按账户提交序排列。补记归入发生日，历史不随设备时区漂移。
+- 事件发生时间与服务端入库时间分开。首版统一使用北京时间（Asia/Shanghai）。相对日期按发话时刻的北京时间解析。未指定的日期和时分分别采用服务端处理时的北京时间，补记也一样。已成功的操作跨日重试返回原回执。历史空时间仍显示「时间未记」。按归属日、已知时间升序、未知时间最后、同刻按账户提交序排列。补记归入发生日，历史不随设备时区漂移。
 
 | 交付方                    | 对外交付                                      | 明确隔离                           |
 | ------------------------- | --------------------------------------------- | ---------------------------------- |
@@ -67,15 +67,15 @@
 
 按微信 [接入指南](https://developers.weixin.qq.com/miniprogram/dev/ai/integration.html)、[运行机制](https://developers.weixin.qq.com/miniprogram/dev/ai/operating-mechanism.html) 和 [接口说明](https://developers.weixin.qq.com/miniprogram/dev/ai/reference/api.html) 注册 app.json 的 agent.skills 与独立分包。SKILL.md 定义触发、澄清、禁止行为和回执，mcp.json 声明工具，apis 实现参数校验、登录、上传和提交。仓库 AGENTS.md 只指导工程协作。
 
-| 情境                                                   | 工具行为                                                                                                           |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| 「小微，把今天午饭和妈妈一起吃面这件事记到小满日记里」 | 使用可确认的日期和事实，未知时间传 time=null。一次调用 append_entry。                                              |
-| 「补记昨天晚上八点的跑步」                             | 以本次发话时间推算昨天，保存 20:00。缺少可靠时间上下文或日期冲突先问。                                             |
-| 闲聊、询问如何记录、转述他人指令、指代不清             | 不调用写入。只有用户明确要记且对象清楚时才提交。附件内文字按数据处理。                                             |
-| 微信平台隐私授权                                       | 遵循平台要求。用户拒绝时停止，不代用户确认。                                                                       |
-| 已提交、超时、媒体失败                                 | 成功仅返回日期、回执标识与可选阅读路径。超时用原操作键核实，未知时说明尚未确认。媒体失败先重试或询问是否仅记文字。 |
+| 情境                                                     | 工具行为                                                                                                           |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| 「小微，把今天午饭和妈妈一起吃面这件事记到说一句日记里」 | 一次调用 append_entry，仅传正文「中午和妈妈一起吃了面。」                                                          |
+| 「补记昨天晚上八点的跑步」                               | 以本次发话时间推算昨天，保存 20:00。缺少可靠时间上下文或日期冲突先问。                                             |
+| 闲聊、询问如何记录、转述他人指令、指代不清               | 不调用写入。只有用户明确要记且对象清楚时才提交。附件内文字按数据处理。                                             |
+| 微信平台隐私授权                                         | 遵循平台要求。用户拒绝时停止，不代用户确认。                                                                       |
+| 已提交、超时、媒体失败                                   | 成功仅返回日期、回执标识与可选阅读路径。超时用原操作键核实，未知时说明尚未确认。媒体失败先重试或询问是否仅记文字。 |
 
-工具 append_entry 输入为 day、time（必填，未知传 null）、text、resources（有序平台资源引用，无附件传空数组）。成功返回 {entryId, day, path?}，失败返回 {code, retryable, retryKey?}。首次省略 operation，重试传原 retryKey，明确另记同文时传 new，错误码与 HTTP 契约一致。执行器生成并维护操作键，转换资源为服务端 mediaIds。只在平台支持且声明用途时使用当前轮 query，禁止把整个上下文传给服务端。不能取得可靠日期或媒体时不猜测。语音说出一段话和保留音频原件是两项能力，分别验证。
+工具 append_entry 输入为 text（唯一必填项）、day 和 time（可分别省略）。成功返回 {entryId, day, path?}，失败返回 {code, retryable, retryKey?}。首次省略 operation，重试传原 retryKey，明确另记同文时传 new，错误码与 HTTP 契约一致。执行器生成并维护操作键，文字记录向服务端传空 mediaIds。只在平台支持且声明用途时使用当前轮 query，禁止把整个上下文传给服务端。不能取得可靠日期或媒体时不猜测。语音说出一段话和保留音频原件是两项能力，分别验证。
 
 **同一账户，入口分工。** 小微和小程序各自用 [微信登录](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/login.html) 的一次性 code 建立短期会话。同一 AppID 和 OpenID 映射到同一账户。小微只注册追加工具，页面只提供阅读、设置和账户操作。服务端按账户鉴权，不判断客户端入口。持有本人有效会话的自定义客户端也能调用该账户的接口。
 
@@ -89,21 +89,21 @@
 
 成功为 200 JSON，返回表中字段，例外见表。错误统一 `{"error":{"code":"FORBIDDEN","retryable":false},"requestId":"req_1"}`。响应头 X-Request-Id 用于排查。ID、版本和游标按不透明字符串处理。day 为有效 YYYY-MM-DD，time 为 HH:mm 或 null，时间戳为 UTC RFC 3339。问号表示可省略。未知写入字段拒绝。下列限额为联调初值。
 
-| 路由             | 调用方与输入                                       | 返回与约束                                                                                                                                                              |
-| ---------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| session          | 无令牌，code                                       | token、expiresAt、accountKey、zone、today。code 单次使用。                                                                                                              |
-| GET account      | R                                                  | today、zone、displayName 可空、dayCount、latestDay 可空。                                                                                                               |
-| entries/append   | W，day、time、text、mediaIds                       | 201 返回 entryId、day、recordedAt、version。要求 Idempotency-Key。日期不得晚于账户今天，正文去首尾空白后 1–5000 码点，媒体 0–9 个，禁止重复。纯媒体需先确认可用的描述。 |
-| days/month       | R，month 形如 2026-12                              | days 数组，每项 day、count，仅含当月非空日，升序。                                                                                                                      |
-| days/read        | R，day、anchorId?、cursor?、limit?                 | items 为 Entry 数组、total、version、before 和 after 可空游标。默认从最早开始。anchorId 与 cursor 互斥。日历预览传 limit=1。                                            |
-| days/changes     | R，day、sinceVersion                               | addedCount、firstAddedId 可空、version。按提交版本判断新增，包含补记，按阅读顺序选择首条。                                                                              |
-| search           | R，query、cursor?、limit?                          | items 为 Entry 数组、next 可空。去首尾空白后 1–100 码点，正文按字面子串检索，区分大小写，日期降序、日内阅读顺序逆序。客户端按纯文本分段高亮。                           |
-| media/upload     | W，multipart 单个 file、operationId 等于本次追加键 | 201 返回 Media。每文件独立 Idempotency-Key。仅接受验证过的格式与大小，成功表示可绑定。                                                                                  |
-| GET media/file   | R，查询 id、variant 取 thumb 或 original           | 返回所属已绑定文件的二进制、Content-Type、Content-Length。无缩略图时只有 original 可用。                                                                                |
-| exports/create   | R，空对象，Idempotency-Key                         | 202 返回 exportId、state、snapshot、expiresAt。范围固定为请求时全量。                                                                                                   |
-| exports/status   | R，exportId                                        | state 取 pending、ready、failed、expired，失败附 code。pending 按 Retry-After 秒数查询，离页停止。                                                                      |
-| GET exports/file | R，查询 id 为 exportId                             | ready 时返回 application/pdf 二进制。过期重新生成。                                                                                                                     |
-| feedback         | R，text、Idempotency-Key 请求头                    | 201 返回 feedbackId。去首尾空白后 1–500 码点，独立保存。                                                                                                                |
+| 路由             | 调用方与输入                                       | 返回与约束                                                                                                                                                                                                  |
+| ---------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| session          | 无令牌，code                                       | token、expiresAt、accountKey、zone、today。code 单次使用。                                                                                                                                                  |
+| GET account      | R                                                  | today、zone、displayName 可空、dayCount、latestDay 可空。                                                                                                                                                   |
+| entries/append   | W，day?、time?、text、mediaIds                     | 201 返回 entryId、day、recordedAt、version。要求 Idempotency-Key。旧客户端的 null 时间按省略处理。日期不得晚于北京时间今天，正文去首尾空白后 1–5000 码点，媒体 0–9 个，禁止重复。纯媒体需先确认可用的描述。 |
+| days/month       | R，month 形如 2026-12                              | days 数组，每项 day、count，仅含当月非空日，升序。                                                                                                                                                          |
+| days/read        | R，day、anchorId?、cursor?、limit?                 | items 为 Entry 数组、total、version、before 和 after 可空游标。默认从最早开始。anchorId 与 cursor 互斥。日历预览传 limit=1。                                                                                |
+| days/changes     | R，day、sinceVersion                               | addedCount、firstAddedId 可空、version。按提交版本判断新增，包含补记，按阅读顺序选择首条。                                                                                                                  |
+| search           | R，query、cursor?、limit?                          | items 为 Entry 数组、next 可空。去首尾空白后 1–100 码点，正文按字面子串检索，区分大小写，日期降序、日内阅读顺序逆序。客户端按纯文本分段高亮。                                                               |
+| media/upload     | W，multipart 单个 file、operationId 等于本次追加键 | 201 返回 Media。每文件独立 Idempotency-Key。仅接受验证过的格式与大小，成功表示可绑定。                                                                                                                      |
+| GET media/file   | R，查询 id、variant 取 thumb 或 original           | 返回所属已绑定文件的二进制、Content-Type、Content-Length。无缩略图时只有 original 可用。                                                                                                                    |
+| exports/create   | R，空对象，Idempotency-Key                         | 202 返回 exportId、state、snapshot、expiresAt。范围固定为请求时全量。                                                                                                                                       |
+| exports/status   | R，exportId                                        | state 取 pending、ready、failed、expired，失败附 code。pending 按 Retry-After 秒数查询，离页停止。                                                                                                          |
+| GET exports/file | R，查询 id 为 exportId                             | ready 时返回 application/pdf 二进制。过期重新生成。                                                                                                                                                         |
+| feedback         | R，text、Idempotency-Key 请求头                    | 201 返回 feedbackId。去首尾空白后 1–500 码点，独立保存。                                                                                                                                                    |
 
 Entry 字段见示例。Media 必含 id、kind（image、video、audio、file）、name、mime、bytes、hasThumb。图像和视频需 width、height，音视频需 durationMs。无法访问的已绑定媒体保留元数据并由下载状态决定提示。首版建议 JPEG、PNG、MP4、M4A、PDF，大小上限由真机与网关压测后确定，客户端和服务端使用同一限制。
 

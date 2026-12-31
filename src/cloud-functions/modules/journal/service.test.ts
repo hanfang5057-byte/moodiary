@@ -121,3 +121,65 @@ it('rejects future entries and propagates idempotency conflicts', async () => {
     ),
   ).toStrictEqual(err('KEY_CONFLICT'));
 });
+
+it.each([
+  [{}, '2027-01-01', '00:05'],
+  [{ day: '2026-12-30' }, '2026-12-30', '00:05'],
+  [{ time: '08:00' }, '2027-01-01', '08:00'],
+  [{ time: null }, '2027-01-01', '00:05'],
+  [{ day: '2026-12-30', time: '00:00' }, '2026-12-30', '00:00'],
+] as const)('defaults missing fields in Beijing for %j', async (fields, day, time) => {
+  let reads = 0;
+  const instant = '2026-12-31T16:05:00.000Z';
+  const deps = baseDeps({
+    clock: {
+      nowMs: () => {
+        reads += 1;
+        return 1798733100000;
+      },
+      toUtcIso: (ms) => {
+        expect(ms).toBe(1798733100000);
+        return instant;
+      },
+    },
+    store: {
+      append: (record) => {
+        expect(record).toMatchObject({ day, time, recordedAt: instant });
+        return resolved(err('KEY_CONFLICT'));
+      },
+    },
+  });
+  expect(
+    await appendEntry(deps, principal({ zone: 'UTC' }), 'op', {
+      ...fields,
+      text: '记录',
+      mediaIds: [],
+    }),
+  ).toStrictEqual(err('KEY_CONFLICT'));
+  expect(reads).toBe(1);
+});
+
+it('replays the same receipt across Beijing midnight without changing the digest', async () => {
+  const before = 1798732740000;
+  let now = before;
+  const original = ok({
+    entryId: 'e_1',
+    day: '2026-12-31',
+    recordedAt: '2026-12-31T15:59:00.000Z',
+    version: 'v_1',
+  });
+  const deps = baseDeps({
+    clock: { nowMs: () => now, toUtcIso: (ms) => `iso_${ms}` },
+    store: {
+      append: (record) => {
+        expect(record.requestDigest).toBe('sha:[null,null,"记录",[]]');
+        expect(record.time).toBe(now === before ? '23:59' : '00:01');
+        return resolved(original);
+      },
+    },
+  });
+  const submit = () => appendEntry(deps, principal(), 'op', { text: '记录', mediaIds: [] });
+  expect(await submit()).toStrictEqual(original);
+  now += 120000;
+  expect(await submit()).toStrictEqual(original);
+});
