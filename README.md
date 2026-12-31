@@ -1,6 +1,6 @@
 # 小满日记 · Little Days
 
-小满日记让个人 Agent 代用户记录生活。用户对小微明确说出记录请求，工具登录后即可追加文字日记。用户打开小程序按日回看。隔离环境已跑通首次记录与阅读，真实小微对话和真机验收待完成。
+小满日记让个人 Agent 代用户记录生活。用户对小微明确说出记录请求，工具登录后即可追加文字日记。用户打开小程序按日回看。正式域名已通过微信开发者工具登录、写入和回读验证，真实小微对话和真机验收待完成。
 
 [项目仓库](https://github.com/hanfang5057-byte/moodiary) · 母版基线：[demo-project@v1.3.0](https://github.com/hanfang5057-byte/demo-project/tree/547554786a288c6d191aa85e16ca0857104d94d4)。
 
@@ -63,6 +63,6 @@ Makers 关联 GitHub 的 `main`，根目录为仓库根，构建命令 `npm run 
 - 阅读期间能在前台核对账户与当日变化：`days/changes` 返回新增数量时显示「N 条新记录」并保持原位，点击后用新快照把第一条新增作为目标，不把内容直接拼到旧窗口末尾。页面隐藏后停止轮询，跨日时重新读取账户当天。
 - `skills/journal` 只向模型提供 `append_entry`，成功回执包含归属日、条目标识和可选阅读路径，不返回历史内容。未知时间保持为空。提交结果不明确时不声称成功。
 
-- [测试环境端到端结果](docs/p2-e2e.md) · [模拟器截图](docs/p2-session-e2e.jpg) · [真机待验项](docs/p2-verification.md)
+- [正式域名与本地端到端结果](docs/p2-e2e.md) · [模拟器截图](docs/p2-session-e2e.jpg) · [真机待验项](docs/p2-verification.md)
 
 协作约定见 [AGENTS.md](AGENTS.md)，母版设计取舍见 [DESIGN.md](DESIGN.md)。验证命令见 [package.json](package.json)，重要版本后可按需使用 [工程反思技能](.agents/skills/engineering-retrospective/SKILL.md)。
