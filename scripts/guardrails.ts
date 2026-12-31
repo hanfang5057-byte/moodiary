@@ -23,6 +23,7 @@ const COPY_FILES = [
   'tsconfig.tests.json',
   'project.config.json',
   'edgeone.json',
+  'cloud-functions/.little-days-generated',
   'vite.config.ts',
   '.dependency-cruiser.mjs',
   'stryker.config.json',
@@ -587,7 +588,9 @@ function createWorkspace(id: string): string {
     cpSync(path.join(ROOT, directory), path.join(workspace, directory), { recursive: true });
   }
   for (const file of COPY_FILES) {
-    copyFileSync(path.join(ROOT, file), path.join(workspace, file));
+    const target = path.join(workspace, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    copyFileSync(path.join(ROOT, file), target);
   }
   symlinkSync(path.join(ROOT, 'node_modules'), path.join(workspace, 'node_modules'), 'dir');
   return workspace;
