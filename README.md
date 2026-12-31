@@ -34,7 +34,7 @@ LITTLE_DAYS_API_BASE=https://moodiary.hakov.cn vp run build
 | `src/shared/`          | 随引用方打包                     | 两端共享的纯逻辑与契约，不访问平台 API。                                                                              |
 | `src/db/migrations/`   | `dist/makers/src/db/migrations/` | SQL 原样复制，单独交给迁移工具。                                                                                      |
 
-Makers 关联 GitHub 的 `main`，根目录为仓库根，构建命令 `npm run build:makers`，静态输出只选 `dist/makers/public`。Git 构建不生成小程序，在工作目录根部生成 `cloud-functions/` 供平台识别。不要把整个 `dist/` 作为静态站点发布。云函数、迁移和小程序分别交付。当前冒烟验证在本地执行生成的入口，不能代替微信真机或 Makers 平台验收。
+Makers 关联 GitHub 的 `main`，根目录为仓库根，构建命令 `npm run build:makers`，静态输出只选 `dist/makers/public`。EO Makers 的 GitHub App 需获准访问该仓库才能接收推送。Makers 在构建前识别根目录 `cloud-functions/`，因此 Git 只跟踪该目录的空标记 `.little-days-generated`。构建时会清空此目录并写入云函数，不生成小程序。不要把整个 `dist/` 作为静态站点发布。云函数、迁移和小程序分别交付。当前冒烟验证在本地执行生成的入口，不能代替微信真机或 Makers 平台验收。
 
 ## P0 技术验证件（默认不注册）
 

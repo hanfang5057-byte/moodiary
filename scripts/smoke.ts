@@ -178,6 +178,8 @@ for (const expected of expectedSkills) {
   assert.deepEqual(createdSkillPaths, [expected.path]);
   assert.deepEqual(registeredSkillNames, expected.apis);
 }
+// Makers detects the root function directory before running the Git build.
+assert.ok(existsSync('cloud-functions/.little-days-generated'));
 assert.ok(existsSync('dist/makers/cloud-functions/api/p0/identity.js'));
 assert.ok(existsSync('dist/makers/cloud-functions/api/p0/transaction.js'));
 assert.equal(existsSync('dist/makers/cloud-functions/api/v1/permission.js'), false);
