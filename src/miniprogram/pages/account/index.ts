@@ -1,20 +1,54 @@
-import { registerPage, connect } from '../../reader/history.js';
+import { registerPage, connect, readerPageState } from '../../reader/history.js';
 import { failureMessage } from '../../reader/model.js';
 import { readPageShellLayout } from '../../layout.js';
+
+const stateOf = readerPageState();
+
 export const page = registerPage({
   data: { height: 0, name: '', count: 0, error: '' },
+  dropSession(message: string) {
+    const state = stateOf(this);
+    state.sessionEpoch++;
+    state.taskEpoch++;
+    state.connection = null;
+    state.accountKey = '';
+    this.setData({ name: '', count: 0, error: message });
+  },
   async onShow() {
+    const state = stateOf(this);
+    const id = ++state.sessionEpoch;
+    state.taskEpoch++;
+    state.connection = null;
     this.setData({ height: readPageShellLayout().contentHeight });
-    const connection = await connect();
-    const account = connection.ok ? await connection.value.readAccount() : connection;
-    if (!account.ok) {
-      this.setData({ error: failureMessage(account.error) });
+    const opened = await connect();
+    if (id !== state.sessionEpoch) return;
+    if (!opened.ok) {
+      this.dropSession(failureMessage(opened.error));
       return;
     }
+    const connection = opened.value;
+    const sameAccount = state.accountKey !== '' && state.accountKey === connection.accountKey;
+    const changed = state.accountKey !== '' && !sameAccount;
+    state.accountKey = connection.accountKey;
+    if (changed) this.setData({ name: '', count: 0, error: '' });
+    const account = await connection.api.readAccount();
+    if (id !== state.sessionEpoch) return;
+    if (!account.ok) {
+      this.dropSession(failureMessage(account.error));
+      return;
+    }
+    state.connection = connection;
     this.setData({
       name: account.value.displayName || '微信用户',
       count: account.value.dayCount,
       error: '',
     });
+  },
+  onUnload() {
+    const state = stateOf(this);
+    state.sessionEpoch++;
+    state.taskEpoch++;
+    state.connection = null;
+    state.accountKey = '';
   },
 });

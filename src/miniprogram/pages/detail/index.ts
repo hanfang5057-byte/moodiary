@@ -1,4 +1,4 @@
-import { registerPage, connect } from '../../reader/history.js';
+import { registerPage, connect, pageState, type ReaderPageState } from '../../reader/history.js';
 import { daySchema } from '../../../shared/datetime.js';
 import { entryIdSchema } from '../../../shared/contracts/journal.js';
 import { dateLabel } from '../../reader/date.js';
@@ -16,6 +16,24 @@ import {
 
 type Direction = 'initial' | 'before' | 'after';
 const preset = FONT_PRESETS.standard;
+
+interface PendingRestore {
+  readonly position: ReadingPosition;
+  readonly isCurrent: () => boolean;
+}
+
+interface DetailState extends ReaderPageState {
+  pendingRestore: PendingRestore | null;
+}
+
+const stateOf = pageState<DetailState>(() => ({
+  connection: null,
+  accountKey: '',
+  sessionEpoch: 0,
+  taskEpoch: 0,
+  loaded: false,
+  pendingRestore: null,
+}));
 
 function nextTick(): Promise<void> {
   return new Promise((resolve) => {
@@ -43,6 +61,13 @@ export const page = registerPage({
     textStyle: buildReaderTextStyle(preset.fontSize, preset.lineHeight, true),
   },
   onLoad(options: Record<string, string | undefined>) {
+    const state = stateOf(this);
+    state.sessionEpoch++;
+    state.taskEpoch++;
+    state.connection = null;
+    state.accountKey = '';
+    state.loaded = false;
+    state.pendingRestore = null;
     const day = daySchema.safeParse(options.day);
     const anchor = entryIdSchema.optional().safeParse(options.anchor);
     const height = readPageShellLayout().contentHeight;
@@ -50,17 +75,82 @@ export const page = registerPage({
       height,
       readerHeight: height - 53,
       scrollTop: 0,
+      retry: 'initial',
+      target: '',
       retryAnchor: '',
       retryOffset: 0,
+      error: '',
+      busy: false,
+      view: initialTodayState(),
     });
     if (!day.success || !anchor.success) {
       this.setData({ error: '这篇日记已不可用' });
       return;
     }
     this.setData({ day: day.data, label: dateLabel(day.data), anchor: anchor.data ?? '' });
-    return this.onRetry();
+  },
+  clearView() {
+    const state = stateOf(this);
+    state.loaded = false;
+    state.pendingRestore = null;
+    this.setData({
+      target: '',
+      scrollTop: 0,
+      retry: 'initial',
+      retryAnchor: '',
+      retryOffset: 0,
+      error: '',
+      busy: false,
+      view: initialTodayState(),
+    });
+  },
+  dropSession(message: string) {
+    const state = stateOf(this);
+    state.sessionEpoch++;
+    state.taskEpoch++;
+    state.connection = null;
+    state.accountKey = '';
+    state.loaded = false;
+    state.pendingRestore = null;
+    this.setData({
+      busy: false,
+      error: message,
+      target: '',
+      scrollTop: 0,
+      retry: 'initial',
+      retryAnchor: '',
+      retryOffset: 0,
+      view: initialTodayState(),
+    });
+  },
+  async onShow() {
+    const state = stateOf(this);
+    const id = ++state.sessionEpoch;
+    state.taskEpoch++;
+    state.connection = null;
+    state.pendingRestore = null;
+    if (this.data.day === '') return;
+    const opened = await connect();
+    if (id !== state.sessionEpoch) return;
+    if (!opened.ok) {
+      this.dropSession(failureMessage(opened.error));
+      return;
+    }
+    const connection = opened.value;
+    const sameAccount = state.accountKey !== '' && state.accountKey === connection.accountKey;
+    const changed = state.accountKey !== '' && !sameAccount;
+    state.accountKey = connection.accountKey;
+    if (changed) this.clearView();
+    state.connection = connection;
+    if (!sameAccount || !state.loaded) {
+      await this.load('initial');
+    } else {
+      this.setData({ busy: false });
+    }
   },
   onRetry() {
+    const state = stateOf(this);
+    if (state.connection === null) return this.onShow();
     return this.load(
       this.data.retry === 'before' || this.data.retry === 'after' ? this.data.retry : 'initial',
     );
@@ -71,56 +161,114 @@ export const page = registerPage({
   newer() {
     return this.load('after');
   },
-  async load(direction: Direction) {
-    const { day, anchor, busy, view } = this.data;
-    const cursor = direction === 'initial' ? undefined : view[direction];
-    if (busy || cursor === null || !day) return;
-    this.setData({ busy: true, error: '', target: '' });
-    let saved: ReadingPosition | null = null;
-    if (direction !== 'initial') {
-      try {
-        const measurement = await measureReader();
-        saved = pickReadingPosition(
-          measurement.entries,
-          measurement.viewportTop,
-          measurement.viewportBottom,
-        );
-      } catch {
-        saved = null;
-      }
+  async captureAnchor(): Promise<ReadingPosition | null> {
+    try {
+      const measurement = await measureReader();
+      return pickReadingPosition(
+        measurement.entries,
+        measurement.viewportTop,
+        measurement.viewportBottom,
+      );
+    } catch {
+      return null;
     }
+  },
+  async align(position: ReadingPosition, isCurrent: () => boolean) {
+    const state = stateOf(this);
+    state.pendingRestore = { position, isCurrent };
+    await nextTick();
+    if (!isCurrent()) return;
+    if (await this.restoreAnchor(position, isCurrent)) {
+      state.pendingRestore = null;
+      return;
+    }
+    await nextTick();
+    if (!isCurrent()) return;
+    if (await this.restoreAnchor(position, isCurrent)) {
+      state.pendingRestore = null;
+    }
+  },
+  async onReaderScroll() {
+    const state = stateOf(this);
+    const pending = state.pendingRestore;
+    if (pending === null) return;
+    if (await this.restoreAnchor(pending.position, pending.isCurrent)) {
+      state.pendingRestore = null;
+    }
+  },
+  async restoreAnchor(position: ReadingPosition, isCurrent: () => boolean): Promise<boolean> {
+    try {
+      const measurement = await measureReader();
+      if (!isCurrent()) return false;
+      const next = scrollTopForTarget(measurement, position);
+      if (next === null) return false;
+      if (next === measurement.scrollTop) return true;
+      if (this.data.scrollTop === next) {
+        this.setData({ scrollTop: measurement.scrollTop }, () => {
+          if (isCurrent()) this.setData({ scrollTop: next });
+        });
+      } else {
+        this.setData({ scrollTop: next });
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  async load(direction: Direction) {
+    const state = stateOf(this);
+    const { day, anchor, busy, view } = this.data;
+    const connection = state.connection;
+    const cursor = direction === 'initial' ? undefined : view[direction];
+    if (busy || cursor === null || !day || connection === null) return;
+    const session = state.sessionEpoch;
+    const task = ++state.taskEpoch;
+    const isCurrent = () =>
+      state.sessionEpoch === session && state.taskEpoch === task && state.connection === connection;
+    state.pendingRestore = null;
+    this.setData({ busy: true, error: '', target: '' });
     const retryAnchor = direction === 'initial' ? this.data.retryAnchor : '';
     const retryOffset = direction === 'initial' ? this.data.retryOffset : 0;
     const requestAnchor = retryAnchor || anchor;
     const retryPosition = retryAnchor === '' ? null : { entryId: retryAnchor, offset: retryOffset };
-    const connection = await connect();
-    const result = connection.ok
-      ? await connection.value.readDay({
-          day,
-          cursor,
-          anchorId: cursor ? undefined : requestAnchor || undefined,
-        })
-      : connection;
+    const result = await connection.api.readDay({
+      day,
+      cursor,
+      anchorId: cursor ? undefined : requestAnchor || undefined,
+    });
+    if (!isCurrent()) return;
     if (!result.ok) {
       if (result.error.code === 'NOT_FOUND') {
+        state.loaded = false;
         this.setData({
           day: '',
           busy: false,
-          view: initialTodayState(),
+          error: '',
+          retry: 'initial',
+          target: '',
+          scrollTop: 0,
           retryAnchor: '',
           retryOffset: 0,
+          view: initialTodayState(),
         });
         return;
       }
-      const stale = result.error.code === 'CURSOR_STALE';
-      this.setData({
-        busy: false,
-        retry: stale ? 'initial' : direction,
-        ...(stale && saved !== null
-          ? { retryAnchor: saved.entryId, retryOffset: saved.offset }
-          : {}),
-        error: failureMessage(result.error),
-      });
+      if (result.error.code === 'SESSION_EXPIRED') {
+        this.dropSession(failureMessage(result.error));
+        return;
+      }
+      if (result.error.code === 'CURSOR_STALE') {
+        const saved = await this.captureAnchor();
+        if (!isCurrent()) return;
+        this.setData({
+          busy: false,
+          retry: 'initial',
+          ...(saved === null ? {} : { retryAnchor: saved.entryId, retryOffset: saved.offset }),
+          error: failureMessage(result.error),
+        });
+        return;
+      }
+      this.setData({ busy: false, retry: direction, error: failureMessage(result.error) });
       return;
     }
     const batch = result.value;
@@ -130,49 +278,52 @@ export const page = registerPage({
         : direction === 'before'
           ? applyOlder(view, batch)
           : applyNewer(view, batch);
-    const target =
-      direction === 'initial'
-        ? requestAnchor
-        : direction === 'before' && saved === null
-          ? view.entries[0]?.entryId
-          : '';
+    const failedSnapshot = direction !== 'initial' && next.pageError !== '';
+    let saved: ReadingPosition | null = null;
+    if (direction === 'before' || failedSnapshot) {
+      saved = await this.captureAnchor();
+      if (!isCurrent()) return;
+    }
+    let target = '';
+    let restore: ReadingPosition | null = null;
+    let retryPatch: Partial<{ retryAnchor: string; retryOffset: number }> = {};
+    if (direction === 'initial') {
+      target = requestAnchor;
+      restore = retryPosition;
+      retryPatch = { retryAnchor: '', retryOffset: 0 };
+    } else if (failedSnapshot) {
+      if (saved !== null) retryPatch = { retryAnchor: saved.entryId, retryOffset: saved.offset };
+    } else if (direction === 'before') {
+      target = saved?.entryId ?? view.entries[0]?.entryId ?? '';
+      restore = saved;
+    }
     await new Promise<void>((resolve) => {
       this.setData(
         {
-          busy: false,
           view: next,
           error: next.pageError,
           retry: 'initial',
           target: target ? 'entry-' + target : '',
-          ...(direction === 'initial' ? { retryAnchor: '', retryOffset: 0 } : {}),
+          ...retryPatch,
         },
         () => resolve(),
       );
     });
-    if (direction === 'before' && saved !== null) {
-      await this.restoreAnchor(saved);
+    if (!isCurrent()) return;
+    if (restore !== null) {
+      await this.align(restore, isCurrent);
+      if (!isCurrent()) return;
     }
-    if (retryPosition !== null) {
-      await nextTick();
-      await this.restoreAnchor(retryPosition);
-    }
+    if (direction === 'initial') state.loaded = true;
+    this.setData({ busy: false });
   },
-  async restoreAnchor(position: ReadingPosition) {
-    try {
-      const measurement = await measureReader();
-      const next = scrollTopForTarget(measurement, position);
-      if (next === null || next === measurement.scrollTop) {
-        return;
-      }
-      if (this.data.scrollTop === next) {
-        this.setData({ scrollTop: measurement.scrollTop }, () => {
-          this.setData({ scrollTop: next });
-        });
-      } else {
-        this.setData({ scrollTop: next });
-      }
-    } catch {
-      // 读取位置失败时保留当前视口，不阻断已加载的日记。
-    }
+  onUnload() {
+    const state = stateOf(this);
+    state.sessionEpoch++;
+    state.taskEpoch++;
+    state.connection = null;
+    state.accountKey = '';
+    state.loaded = false;
+    state.pendingRestore = null;
   },
 });

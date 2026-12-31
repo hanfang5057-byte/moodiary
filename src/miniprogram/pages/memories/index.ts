@@ -1,15 +1,19 @@
-import { registerPage, connect, caption, grid, shift } from '../../reader/history.js';
+import {
+  registerPage,
+  connect,
+  caption,
+  grid,
+  shift,
+  readerPageState,
+} from '../../reader/history.js';
 import { dateLabel } from '../../reader/date.js';
 import { failureMessage } from '../../reader/model.js';
 import { readPageShellLayout } from '../../layout.js';
-import type { ApiClient } from '../../api-client.js';
 
-let api: ApiClient;
-let epoch = 0;
-export const page = registerPage({
-  data: {
-    height: 0,
-    week: ['一', '二', '三', '四', '五', '六', '日'],
+const stateOf = readerPageState();
+
+function clearedData() {
+  return {
     currentMonth: '',
     today: '',
     month: '',
@@ -20,35 +24,67 @@ export const page = registerPage({
     count: 0,
     time: '',
     text: '',
+  };
+}
+
+export const page = registerPage({
+  data: {
+    height: 0,
+    week: ['一', '二', '三', '四', '五', '六', '日'],
+    ...clearedData(),
     error: '',
     busy: true,
+  },
+  clearData() {
+    this.setData(clearedData());
+  },
+  dropSession(message: string) {
+    const state = stateOf(this);
+    state.sessionEpoch++;
+    state.taskEpoch++;
+    state.connection = null;
+    state.accountKey = '';
+    this.setData({ ...clearedData(), busy: false, error: message });
   },
   async onShow() {
     await this.onRetry();
   },
   async onRetry() {
-    const id = ++epoch;
+    const state = stateOf(this);
+    const id = ++state.sessionEpoch;
+    state.taskEpoch++;
+    state.connection = null;
     this.setData({ height: readPageShellLayout().contentHeight, busy: true, error: '' });
-    const connection = await connect();
-    if (!connection.ok) {
-      if (id === epoch) this.setData({ busy: false, error: failureMessage(connection.error) });
+    const opened = await connect();
+    if (id !== state.sessionEpoch) return;
+    if (!opened.ok) {
+      this.dropSession(failureMessage(opened.error));
       return;
     }
-    const account = await connection.value.readAccount();
-    if (id !== epoch) return;
+    const connection = opened.value;
+    const sameAccount = state.accountKey !== '' && state.accountKey === connection.accountKey;
+    const changed = state.accountKey !== '' && !sameAccount;
+    state.accountKey = connection.accountKey;
+    if (changed) this.clearData();
+    const account = await connection.api.readAccount();
+    if (id !== state.sessionEpoch) return;
     if (!account.ok) {
-      this.setData({ busy: false, error: failureMessage(account.error) });
+      this.dropSession(failureMessage(account.error));
       return;
     }
-    api = connection.value;
+    state.connection = connection;
     const { today, latestDay } = account.value;
-    const selected = this.data.day || latestDay || today;
+    const selected = sameAccount && this.data.day !== '' ? this.data.day : latestDay || today;
     this.setData({ today, currentMonth: today.slice(0, 7) });
     await this.loadMonth(selected.slice(0, 7), selected);
   },
   async loadMonth(month: string, selected = '') {
+    const state = stateOf(this);
+    const connection = state.connection;
+    if (connection === null) return;
     if (month > this.data.today.slice(0, 7) || month < '0001-01') return;
-    const id = ++epoch;
+    const id = ++state.taskEpoch;
+    const session = state.sessionEpoch;
     const start = month + '-01';
     this.setData({
       month,
@@ -60,9 +96,19 @@ export const page = registerPage({
       text: '',
       count: 0,
     });
-    const result = await api.readMonth({ month });
-    if (id !== epoch) return;
+    const result = await connection.api.readMonth({ month });
+    if (
+      id !== state.taskEpoch ||
+      session !== state.sessionEpoch ||
+      state.connection !== connection
+    ) {
+      return;
+    }
     if (!result.ok) {
+      if (result.error.code === 'SESSION_EXPIRED') {
+        this.dropSession(failureMessage(result.error));
+        return;
+      }
       this.setData({ error: failureMessage(result.error), busy: false });
       return;
     }
@@ -73,12 +119,25 @@ export const page = registerPage({
     );
   },
   async select(day: string) {
-    if (day > this.data.today) return;
-    const id = ++epoch;
+    const state = stateOf(this);
+    const connection = state.connection;
+    if (connection === null || day > this.data.today) return;
+    const id = ++state.taskEpoch;
+    const session = state.sessionEpoch;
     this.setData({ day, caption: caption(day), busy: true, error: '', text: '', count: 0 });
-    const result = await api.readDay({ day, limit: 1 });
-    if (id !== epoch) return;
+    const result = await connection.api.readDay({ day, limit: 1 });
+    if (
+      id !== state.taskEpoch ||
+      session !== state.sessionEpoch ||
+      state.connection !== connection
+    ) {
+      return;
+    }
     if (!result.ok) {
+      if (result.error.code === 'SESSION_EXPIRED') {
+        this.dropSession(failureMessage(result.error));
+        return;
+      }
       this.setData({ busy: false, error: failureMessage(result.error) });
       return;
     }
@@ -105,5 +164,12 @@ export const page = registerPage({
   onDay(e: { currentTarget: { dataset: { day: string } } }) {
     if (this.data.cells.length === 0) return undefined;
     return this.select(e.currentTarget.dataset.day);
+  },
+  onUnload() {
+    const state = stateOf(this);
+    state.sessionEpoch++;
+    state.taskEpoch++;
+    state.connection = null;
+    state.accountKey = '';
   },
 });

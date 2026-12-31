@@ -6,13 +6,48 @@ import { ok, err } from '../../shared/result.js';
 import { dateLabel } from './date.js';
 import { formatDayHeading } from './model.js';
 
-export async function connect(): Promise<ApiResult<ApiClient>> {
+export interface ReaderConnection {
+  readonly api: ApiClient;
+  readonly accountKey: string;
+}
+
+export async function connect(): Promise<ApiResult<ReaderConnection>> {
   if (!SERVICE_API_BASE) return err(authFailure('UNAVAILABLE'));
   const api = createApiClient({ baseUrl: SERVICE_API_BASE });
   const session = await openSession(api);
   if (!session.ok) return session;
   api.setToken(session.value.token);
-  return ok(api);
+  return ok({ api, accountKey: session.value.accountKey });
+}
+
+export function pageState<T extends object>(create: () => T): (page: object) => T {
+  const states = new WeakMap<object, T>();
+  return (page) => {
+    let state = states.get(page);
+    if (state === undefined) {
+      state = create();
+      states.set(page, state);
+    }
+    return state;
+  };
+}
+
+export interface ReaderPageState {
+  connection: ReaderConnection | null;
+  accountKey: string;
+  sessionEpoch: number;
+  taskEpoch: number;
+  loaded: boolean;
+}
+
+export function readerPageState(): (page: object) => ReaderPageState {
+  return pageState<ReaderPageState>(() => ({
+    connection: null,
+    accountKey: '',
+    sessionEpoch: 0,
+    taskEpoch: 0,
+    loaded: false,
+  }));
 }
 
 export function caption(day: string) {
