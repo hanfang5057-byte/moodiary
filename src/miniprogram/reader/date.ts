@@ -1,0 +1,8 @@
+export function dateLabel(day: string) {
+  const date = new Date(day + 'T00:00:00Z');
+  return {
+    number: date.getUTCDate(),
+    weekday: '星期' + '日一二三四五六'[date.getUTCDay()],
+    month: date.getUTCFullYear() + ' 年 ' + (date.getUTCMonth() + 1) + ' 月',
+  };
+}

@@ -22,6 +22,16 @@ const appConfig = z
         disableABTest: z.literal(true),
       }),
     }),
+    tabBar: z.object({
+      list: z.array(
+        z.object({
+          pagePath: z.string(),
+          text: z.string(),
+          iconPath: z.string(),
+          selectedIconPath: z.string(),
+        }),
+      ),
+    }),
     pages: z.array(z.string().min(1)).min(1),
     subPackages: z
       .array(
@@ -47,7 +57,13 @@ const appConfig = z
   })
   .parse(json(join(root, 'app.json')));
 const { pages } = appConfig;
-assert.deepEqual(pages, ['pages/today/index']);
+assert.deepEqual(pages, [
+  'pages/today/index',
+  'pages/memories/index',
+  'pages/account/index',
+  'pages/search/index',
+  'pages/detail/index',
+]);
 assert.deepEqual(
   appConfig.agent.skills.map((skill) => skill.path),
   ['skills/journal'],
@@ -79,6 +95,25 @@ for (const page of [...pages, 'pages/index/index', 'pages/diag/index']) {
   checkRegistration(page, 'Page');
   assert.ok(readFileSync(join(root, page + '.wxml'), 'utf8').trim());
   assert.ok(readFileSync(join(root, page + '.wxss'), 'utf8').trim());
+}
+assert.deepEqual(
+  appConfig.tabBar.list.map((tab) => tab.pagePath),
+  pages.slice(0, 3),
+);
+assert.deepEqual(
+  appConfig.tabBar.list.map((tab) => tab.text),
+  ['今天', '回忆', '我的'],
+);
+for (const tab of appConfig.tabBar.list) {
+  for (const icon of [tab.iconPath, tab.selectedIconPath])
+    assert.ok(existsSync(join(root, icon)), icon);
+}
+// The paper backing is fixed. Neither reader may bounce away from it.
+for (const reader of ['today', 'detail']) {
+  const template = readFileSync(join(root, 'pages', reader, 'index.wxml'), 'utf8');
+  const scroll = template.match(/<scroll-view\b[^>]*>/)?.[0] ?? '';
+  assert.match(scroll, /\benhanced\b/, reader);
+  assert.match(scroll, /\bbounces="\{\{false\}\}"/, reader);
 }
 assert.equal(appConfig.window.navigationStyle, 'custom');
 assert.ok(existsSync(join(root, 'assets/p0-media.png')));

@@ -1,0 +1,25 @@
+<template name="header">
+ <image wx:if="{{!hideRings}}" class="rings" src="/assets/rings.png"/>
+ <view id="day-head" class="day-head">
+  <text class="number">{{label.number}}</text>
+  <view wx:if="{{label}}"><view class="weekday">{{today?'今天 · ':''}}{{label.weekday}}</view><view class="month">{{label.month}}</view></view>
+  <image class="lake" mode="aspectFit" src="/assets/lake.png"/>
+ </view>
+</template>
+<template name="loading">
+ <view wx:for="{{[72,58,89]}}" wx:key="*this" style="padding-bottom:20px">
+  <view class="skeleton" style="width:46px;background:#e2ebe2"/>
+  <view class="skeleton"/><view class="skeleton" style="width:{{item}}%"/><view class="skeleton" style="width:90%"/>
+ </view>
+</template>
+<template name="error">
+ <view class="state">
+  <image src="/assets/cloud.png" style="width:78px;height:64px"/>
+  <view class="heading">{{title}}</view><view class="message">{{message}}</view>
+  <view class="action" bindtap="onRetry">重新加载</view>
+ </view>
+</template>
+<template name="entry">
+ <view class="time">{{item.time === null ? '时间未记' : item.time}}</view>
+ <view class="body" style="{{textStyle}}"><text wx:if="{{!item.parts}}">{{item.text}}</text><text wx:else><block wx:for="{{item.parts}}" wx:for-item="part" wx:key="index"><text class="{{part.hit?'mark':''}}">{{part.value}}</text></block></text></view>
+</template>

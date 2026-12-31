@@ -14,7 +14,13 @@
       "sdkVersionEnd": "15.255.255"
     }
   },
-  "pages": ["pages/today/index"],
+  "pages": [
+    "pages/today/index",
+    "pages/memories/index",
+    "pages/account/index",
+    "pages/search/index",
+    "pages/detail/index"
+  ],
   "subPackages": [
     {
       "root": "skills",
@@ -34,7 +40,34 @@
   "window": {
     "navigationBarTitleText": "说一句日记",
     "navigationStyle": "custom",
-    "backgroundColor": "#f7f1e5",
-    "backgroundTextStyle": "dark"
+    "backgroundColor": "#f4f5f3",
+    "backgroundTextStyle": "dark",
+    "navigationBarTextStyle": "black"
+  },
+  "tabBar": {
+    "color": "#191919",
+    "selectedColor": "#06c160",
+    "backgroundColor": "#fafafa",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/today/index",
+        "text": "今天",
+        "iconPath": "assets/today.png",
+        "selectedIconPath": "assets/today-on.png"
+      },
+      {
+        "pagePath": "pages/memories/index",
+        "text": "回忆",
+        "iconPath": "assets/memories.png",
+        "selectedIconPath": "assets/memories-on.png"
+      },
+      {
+        "pagePath": "pages/account/index",
+        "text": "我的",
+        "iconPath": "assets/account.png",
+        "selectedIconPath": "assets/account-on.png"
+      }
+    ]
   }
 }

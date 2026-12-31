@@ -1,0 +1,174 @@
+.paper {
+  position: relative;
+  margin: 17px 14px 36px;
+  padding: 0 19px 24px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  background: #fffef9;
+  color: #212923;
+  box-shadow:
+    0 2px 4px #183c3020,
+    0 5px 0 #f3f1e5,
+    0 8px 0 #e6e3d8,
+    0 11px 0 1px #aed0b9,
+    0 6px 0 2px #8bb59b,
+    0 13px 5px #183c3020;
+}
+.rings {
+  position: absolute;
+  top: -10px;
+  left: 7%;
+  width: 86%;
+  height: 30px;
+}
+.row,
+.day-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+.day-head {
+  height: 91px;
+  box-sizing: border-box;
+  padding-top: 10px;
+  border-bottom: 1px solid #d5ded5;
+}
+.number {
+  font-size: 45px;
+  line-height: 54px;
+  font-weight: 600;
+  color: #183c30;
+  width: 22%;
+}
+.weekday {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: #202621;
+}
+.month {
+  font-size: 13px;
+  line-height: 20px;
+  color: #68726c;
+}
+.lake {
+  width: 28%;
+  height: 46px;
+  margin-left: auto;
+}
+.entry {
+  padding-bottom: 24px;
+}
+.time {
+  font-size: 14px;
+  line-height: 21px;
+  color: #38694f;
+  font-weight: 500;
+  margin-bottom: 5px;
+}
+.body {
+  font-size: 17px;
+  line-height: 29px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 100px;
+  text-align: center;
+}
+.heading {
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  color: #29382f;
+  margin: 22px 0 10px;
+}
+.message {
+  font-size: 15px;
+  line-height: 24px;
+  color: #656f69;
+}
+.action {
+  width: 144px;
+  margin: 24px auto 0;
+  border-radius: 8px;
+  background: #e3f3e8;
+  color: #26744d;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 46px;
+  text-align: center;
+}
+.skeleton {
+  height: 13px;
+  margin: 16px 0;
+  border-radius: 5px;
+  background: #eeefe8;
+}
+.finish {
+  text-align: center;
+  color: #8bb59b;
+  line-height: 24px;
+}
+.mark {
+  background: #cdecd5;
+  color: #194d36;
+}
+.link {
+  color: #26744d;
+  font-size: 15px;
+  text-align: center;
+  padding: 16px 0;
+}
+.notebook {
+  position: relative;
+  width: 100%;
+}
+.backing {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+}
+.reader {
+  position: relative;
+}
+.page-top,
+.entry,
+.placeholder {
+  position: relative;
+  margin: 0 14px;
+  padding-left: 19px;
+  padding-right: 19px;
+  background: #fffef9;
+}
+.page-top {
+  margin-top: 17px;
+  border-radius: 12px 12px 0 0;
+  padding-bottom: 12px;
+}
+.reader-viewport {
+  position: absolute;
+  top: 17px;
+  left: 14px;
+  right: 14px;
+  overflow: hidden;
+  border-radius: 12px;
+}
+.notebook .page-top,
+.notebook .entry,
+.notebook .placeholder {
+  margin: 0;
+}
+.reader-rings {
+  position: absolute;
+  top: 7px;
+  left: 7%;
+  width: 86%;
+  height: 30px;
+  pointer-events: none;
+}

@@ -41,9 +41,9 @@ afterAll(() => {
 
 it('measures the scroll view and rendered entries', async () => {
   execResult = [
-    { top: 100, scrollTop: 500 },
+    { top: 100, bottom: 848, scrollTop: 500 },
     [
-      { id: 'e1', top: 120, bottom: 200 },
+      { id: 'entry-e1', top: 120, bottom: 200 },
       { id: '', top: 0, bottom: 10 },
     ],
   ];
@@ -51,6 +51,7 @@ it('measures the scroll view and rendered entries', async () => {
   expect(measurement).toStrictEqual({
     scrollTop: 500,
     viewportTop: 100,
+    viewportBottom: 848,
     entries: [{ id: 'e1', top: 120, bottom: 200 }],
   });
   expect(scrollTopForTarget(measurement, { entryId: 'e1', offset: 12 })).toBe(508);

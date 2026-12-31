@@ -569,3 +569,45 @@ it('ignores a second refresh while one is already in flight', async () => {
   await first;
   expect(state.dayRequests).toHaveLength(2);
 });
+
+it('keeps the original window stable when a record arrives during paging', async () => {
+  const { controller, state } = create();
+  await controller.start(session);
+  const olderGate = deferred<ApiResult<DayReadResponse>>();
+  state.day = (input) => {
+    if (input.cursor === 'b') return olderGate.promise;
+    if (input.anchorId === 'e4') {
+      return Promise.resolve(
+        ok(dayRead([entry('e4')], { version: 'v_8', before: null, after: null, total: 1 })),
+      );
+    }
+    return Promise.resolve(ok(dayRead([entry('e2'), entry('e3')])));
+  };
+  const loading = controller.loadOlder();
+  olderGate.resolve(ok(dayRead([entry('e1')], { before: null, total: 3 })));
+  const older = await loading;
+  expect(older.entries.map((item) => item.entryId)).toStrictEqual(['e1', 'e2', 'e3']);
+  expect(older).toMatchObject({ version: 'v_7', pendingCount: 0 });
+
+  state.changes = () => Promise.resolve(ok({ addedCount: 1, firstAddedId: 'e4', version: 'v_8' }));
+  const checked = await controller.onForeground();
+  expect(checked).toMatchObject({
+    version: 'v_7',
+    pendingCount: 1,
+    pendingFirstId: 'e4',
+  });
+  expect(checked.entries.map((item) => item.entryId)).toStrictEqual(['e1', 'e2', 'e3']);
+
+  const refreshed = await controller.refreshNew();
+  expect(state.dayRequests.at(-1)).toStrictEqual({
+    day: '2026-12-28',
+    anchorId: 'e4',
+    limit: TODAY_PAGE_SIZE,
+  });
+  expect(refreshed).toMatchObject({
+    version: 'v_8',
+    pendingCount: 0,
+    scrollTarget: { entryId: 'e4', offset: 0 },
+  });
+  expect(refreshed.entries.map((item) => item.entryId)).toStrictEqual(['e4']);
+});

@@ -1,38 +1,17 @@
-<page-shell title="{{navTitle}}">
-  <view class="today">
-    <view wx:if="{{view.phase === 'loading'}}" class="state">
-      <view class="skeleton skeleton-title"></view>
-      <view class="skeleton skeleton-line"></view>
-      <view class="skeleton skeleton-line skeleton-short"></view>
-      <text class="state-message">正在翻开今天…</text>
-    </view>
-
-    <view wx:elif="{{view.phase === 'blocked'}}" class="state">
-      <text class="state-title">暂时无法阅读</text>
-      <text class="state-message">{{view.message}}</text>
-      <button class="action" bindtap="onRetry">重试</button>
-    </view>
-
-    <view wx:elif="{{view.phase === 'error'}}" class="state">
-      <text class="state-title">今天没有加载成功</text>
-      <text class="state-message">{{view.message}}</text>
-      <button class="action" bindtap="onRetry">重试</button>
-    </view>
-
-    <view wx:elif="{{view.phase === 'empty'}}" class="state">
-      <text class="state-title">今天还没有记录</text>
-      <text class="state-message">试着对小微说「帮我记一下，今天……」。</text>
-      <button class="action" bindtap="onRetry">刷新</button>
-    </view>
-
-    <scroll-view
-      wx:else
+<import src="../../reader/paper.wxml"/>
+<page-shell title="{{navTitle === '今天' ? '说一句日记' : navTitle}}">
+ <view class="today">
+    <view class="notebook" style="height:{{scrollHeight}}px">
+     <view class="paper backing"><view wx:if="{{view.phase==='ready' && view.entries.length<=3}}" class="rules" style="{{textStyle}}"/></view>
+     <view class="reader-viewport" style="height:{{readerHeight}}px">
+<scroll-view
       class="reader"
       scroll-y
       type="list"
       enhanced
+      bounces="{{false}}"
       show-scrollbar="{{false}}"
-      style="height: {{scrollHeight}}px;"
+      style="height: {{readerHeight}}px;"
       scroll-top="{{scrollTop}}"
       scroll-into-view="{{scrollIntoView}}"
       lower-threshold="200"
@@ -41,29 +20,29 @@
       bindscrolltolower="onScrollToLower"
       bindscrolltoupper="onScrollToUpper"
     >
-      <view id="day-head" class="day-head">
-        <text class="day-kicker">今天</text>
-        <text class="day-date">{{dayHeading}}</text>
-      </view>
-      <view wx:if="{{view.pageError}}" class="page-error">
-        <text class="page-error-text">{{view.pageError}}</text>
-        <text class="page-error-action" bindtap="onRetry">重试</text>
-      </view>
-      <view wx:for="{{view.entries}}" wx:key="entryId" id="{{item.entryId}}" class="entry">
-        <view class="entry-head">
-          <text class="entry-time">{{item.time === null ? '时间未记' : item.time}}</text>
-        </view>
-        <view class="entry-text" style="{{textStyle}}">
-          <text>{{item.text}}</text>
-        </view>
-      </view>
-      <view wx:if="{{view.loadingOlder}}" class="load-note">正在加载更早的记录…</view>
-      <view wx:if="{{view.loadingNewer}}" class="load-note">正在加载后面的记录…</view>
-    </scroll-view>
+<view class="page-top">
+ <template is="header" data="{{label,today:true,hideRings:true}}"/></view>
+<view wx:if="{{view.phase!=='ready'}}" class="placeholder">
+ <template wx:if="{{view.phase === 'loading'}}" is="loading"/>
+ <view wx:elif="{{view.phase === 'empty'}}" class="state" bindtap="onRetry">
+  <image src="/assets/boat.png" style="width:166px;height:107px"/>
+  <view class="heading">今天还没有记录</view>
+  <view class="message">告诉小微今天发生了什么，</view><view class="message">记下的日常就会出现在这里。</view>
+ </view>
+ <template wx:elif="{{view.phase !== 'ready'}}" is="error" data="{{title:'日记加载失败',message:view.message}}"/>
+ </view>
+ <block wx:else>
+  <view wx:if="{{view.pageError}}" class="link" bindtap="onRetry">{{view.pageError}} 重试</view>
+  <view wx:if="{{view.loadingOlder}}" class="message">正在加载更早的记录…</view>
+  <view wx:for="{{view.entries}}" wx:key="entryId" id="entry-{{item.entryId}}" class="entry"><template is="entry" data="{{item,textStyle}}"/></view>
+  <view wx:if="{{view.loadingNewer}}" class="message">正在加载后面的记录…</view>
 
-    <view wx:if="{{view.pendingCount > 0}}" class="new-records" bindtap="onRefreshNew">
-      <text>{{view.pendingCount}} 条新记录</text>
+  <view wx:if="{{!view.after && view.entries.length>3}}" class="finish">—— · ——</view>
+ </block>
+</scroll-view>
+     </view>
+     <image class="reader-rings" src="/assets/rings.png"/>
     </view>
-
-  </view>
+<view wx:if="{{view.pendingCount > 0}}" class="new-records" bindtap="onRefreshNew">{{view.pendingCount}} 条新记录 ↓</view>
+</view>
 </page-shell>

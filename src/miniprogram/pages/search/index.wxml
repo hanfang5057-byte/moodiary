@@ -1,0 +1,18 @@
+<import src="../../reader/paper.wxml"/>
+<page-shell title="搜索日记" showBack="{{true}}" backUrl="/pages/today/index">
+<scroll-view type="list" scroll-y style="height:{{height}}px" bindscrolltolower="more">
+<view class="paper" style="min-height:{{height-53}}px">
+<image class="rings" src="/assets/rings.png"/>
+<view class="row search"><image src="/assets/search.png" class="icon"/>
+<input style="flex:1;margin:0 8px" placeholder="搜索日记内容" maxlength="100" value="{{input}}" bindinput="onInput" confirm-type="search" bindconfirm="submit"/>
+<image wx:if="{{input}}" class="icon" src="/assets/clear.png" bindtap="clear" aria-label="清除"/></view>
+<view wx:if="{{rows.length}}" class="message">找到 {{rows.length}}{{next?'+':''}} 条记录</view>
+<navigator wx:for="{{rows}}" wx:key="entryId" url="{{item.url}}" ><view class="result">
+<view class="row caption">{{item.caption}}<image src="/assets/right.png" class="icon"/></view>
+<template is="entry" data="{{item,textStyle:''}}"/>
+</view></navigator>
+<view wx:if="{{busy}}" class="link">正在搜索…</view>
+<template wx:elif="{{error}}" is="error" data="{{title:'搜索暂时不可用',message:error}}"/>
+<view wx:elif="{{query&&!rows.length}}" class="state"><image src="/assets/no-results.png" style="width:64px;height:64px"/><view class="heading">没有找到相关记录</view><view class="message">试试更短的关键词，或换个说法。</view></view>
+<view wx:elif="{{next}}" class="link" bindtap="more">查看更多</view>
+</view></scroll-view></page-shell>

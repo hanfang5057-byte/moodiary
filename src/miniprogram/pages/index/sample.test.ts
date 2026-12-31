@@ -19,7 +19,7 @@ it('builds the deterministic 200-entry reading sample', () => {
 
 it('builds ruled and plain text styles from the current font preset', () => {
   expect(buildReaderTextStyle(17, 29, true)).toBe(
-    'font-size: 17px; line-height: 29px; background-image: linear-gradient(to bottom, transparent 28px, #e5dccb 28px, #e5dccb 29px); background-size: 100% 29px; background-repeat: repeat-y;',
+    'font-size: 17px; line-height: 29px; background-image: linear-gradient(to bottom, transparent 28px, #e4e9e1 28px, #e4e9e1 29px); background-size: 100% 29px; background-repeat: repeat-y;',
   );
   expect(buildReaderTextStyle(20, 34, false)).toBe('font-size: 20px; line-height: 34px;');
 });
