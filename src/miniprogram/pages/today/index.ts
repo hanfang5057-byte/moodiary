@@ -1,3 +1,4 @@
+import { dateLabel } from '../../reader/date.js';
 import { SERVICE_API_BASE } from '../../config.js';
 import { openSession } from '../../auth.js';
 import { createApiClient } from '../../api-client.js';
@@ -21,15 +22,18 @@ import {
 import { TodayController } from '../../reader/today-controller.js';
 
 const MIN_READER_HEIGHT = 160;
-const DAY_HEADER_HEIGHT = 84;
+const NOTEBOOK_VERTICAL_INSET = 53;
+const DAY_HEADER_HEIGHT = 108;
 const POLL_INTERVAL_MS = 15_000;
 
 interface TodayPageData {
   view: TodayState;
   navTitle: string;
   dayHeading: string;
+  label: ReturnType<typeof dateLabel> | null;
   textStyle: string;
   scrollHeight: number;
+  readerHeight: number;
   scrollTop: number;
   scrollIntoView: string;
 }
@@ -91,6 +95,7 @@ async function applyView(page: TodayPageInstance, state: TodayState): Promise<vo
     view: state,
     navTitle: title,
     dayHeading: state.day === '' ? '' : formatDayHeading(state.day),
+    label: state.day === '' ? page.data.label : dateLabel(state.day),
   };
   if (dayChanged) {
     patch.scrollTop = 0;
@@ -111,7 +116,7 @@ async function scrollToTarget(page: TodayPageInstance, target: ScrollTarget): Pr
   pendingTarget = target;
   await new Promise<void>((resolve) => {
     page.setData({ scrollIntoView: '' }, () => {
-      page.setData({ scrollIntoView: target.entryId }, () => {
+      page.setData({ scrollIntoView: 'entry-' + target.entryId }, () => {
         resolve();
       });
     });
@@ -220,27 +225,24 @@ function startPolling(page: TodayPageInstance): void {
   }, POLL_INTERVAL_MS);
 }
 
-async function capturePosition(page: TodayPageInstance): Promise<ReadingPosition | null> {
+async function capturePosition(): Promise<ReadingPosition | null> {
   try {
     const measurement = await measureReader();
     return pickReadingPosition(
       measurement.entries,
       measurement.viewportTop,
-      measurement.viewportTop + page.data.scrollHeight,
+      measurement.viewportBottom,
     );
   } catch {
     return null;
   }
 }
 
-async function persistPosition(
-  page: TodayPageInstance,
-  source: TodayController | null = controller,
-): Promise<void> {
+async function persistPosition(source: TodayController | null = controller): Promise<void> {
   if (source === null) {
     return;
   }
-  const position = await capturePosition(page);
+  const position = await capturePosition();
   if (position !== null) {
     source.rememberPosition(position.entryId, position.offset);
   }
@@ -266,19 +268,25 @@ Page({
     view: initialTodayState(),
     navTitle: '今天',
     dayHeading: '',
+    label: null as ReturnType<typeof dateLabel> | null,
     textStyle: buildReaderTextStyle(
       FONT_PRESETS.standard.fontSize,
       FONT_PRESETS.standard.lineHeight,
       true,
     ),
     scrollHeight: 0,
+    readerHeight: 0,
     scrollTop: 0,
     scrollIntoView: '',
   },
   async onLoad() {
     const layout = readPageShellLayout();
+    const scrollHeight = Math.max(MIN_READER_HEIGHT, layout.contentHeight);
     this.setData({
-      scrollHeight: Math.max(MIN_READER_HEIGHT, layout.contentHeight),
+      // The session supplies the authoritative date. Show Beijing time while it opens.
+      label: dateLabel(new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)),
+      scrollHeight,
+      readerHeight: scrollHeight - NOTEBOOK_VERTICAL_INSET,
     });
     await bootstrap(this);
   },
@@ -300,7 +308,7 @@ Page({
   async onHide() {
     visible = false;
     stopPolling();
-    await persistPosition(this, controller);
+    await persistPosition(controller);
   },
   async onUnload() {
     visible = false;
@@ -311,7 +319,7 @@ Page({
     if (source !== null) {
       source.forgetSession();
     }
-    await persistPosition(this, source);
+    await persistPosition(source);
     if (epoch !== pageEpoch) {
       return;
     }
@@ -360,7 +368,7 @@ Page({
       return;
     }
     const before = request.controller.getState();
-    const anchor = await capturePosition(this);
+    const anchor = await capturePosition();
     const state = await request.controller.loadOlder();
     const applied = await applyRequestResult(this, request, state);
     if (applied && anchor !== null && state.entries.length > before.entries.length) {

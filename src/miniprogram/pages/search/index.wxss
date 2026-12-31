@@ -1,0 +1,25 @@
+@import '../../reader/paper.wxss';
+.search {
+  margin: 0 0 20px;
+  padding: 0 12px;
+  background: #eff2ed;
+  height: 46px;
+  border-radius: 10px;
+}
+.paper {
+  padding-top: 35px;
+}
+.icon {
+  width: 18px;
+  height: 18px;
+}
+.result {
+  padding: 20px 0;
+  border-bottom: 1px solid #e4e9e1;
+}
+.caption {
+  justify-content: space-between;
+  font-size: 17px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}

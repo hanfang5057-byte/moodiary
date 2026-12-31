@@ -1,0 +1,8 @@
+<page-shell title="我的"><scroll-view scroll-y type="list" style="height:{{height}}px">
+<view class="paper" style="min-height:{{height-53}}px">
+<image class="rings" src="/assets/rings.png"/>
+<view class="row profile"><image src="/assets/avatar.png" style="width:64px;height:64px;margin-right:18px"/>
+<view wx:if="{{name}}"><view class="name">{{name}}</view><text class="message">已记录 {{count}} 天</text></view></view>
+<view wx:if="{{error}}" class="link" bindtap="onShow">{{error}} 重试</view>
+<view class="heading">如何记录日记</view><view class="message">对小微说「帮我记一下」，再说说今天发生的事。你可以在「回忆」里按日期或关键词查找日记。</view>
+</view></scroll-view></page-shell>

@@ -20,8 +20,8 @@ it('serializes the paper theme variables for Skyline pages', () => {
   for (const [name, value] of Object.entries(THEME_VARIABLES)) {
     expect(style).toContain(`${name}: ${value};`);
   }
-  expect(style).toContain('--ld-paper: #f7f1e5;');
-  expect(style).toContain('--ld-rule: #e5dccb;');
+  expect(style).toContain('--ld-paper: #f4f5f3;');
+  expect(style).toContain('--ld-rule: #e4e9e1;');
 });
 
 it('builds reader text styles with optional aligned paper rules', () => {
@@ -30,7 +30,7 @@ it('builds reader text styles with optional aligned paper rules', () => {
   const withLines = buildReaderTextStyle(17, 29, true);
   expect(withLines).toContain('font-size: 17px; line-height: 29px;');
   expect(withLines).toContain(
-    'background-image: linear-gradient(to bottom, transparent 28px, #e5dccb 28px, #e5dccb 29px);',
+    'background-image: linear-gradient(to bottom, transparent 28px, #e4e9e1 28px, #e4e9e1 29px);',
   );
   expect(withLines).toContain('background-size: 100% 29px;');
 });

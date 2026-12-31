@@ -47,7 +47,11 @@ interface RequestOptions {
 }
 
 interface Measurement {
-  readonly view: { readonly top: number; readonly scrollTop: number };
+  readonly view: {
+    readonly top: number;
+    readonly bottom: number;
+    readonly scrollTop: number;
+  };
   readonly entries: readonly {
     readonly id: string;
     readonly top: number;
@@ -117,7 +121,7 @@ let changesReply: Reply = (options) =>
   });
 let changesThrows = false;
 let measurement: Measurement = {
-  view: { top: 100, scrollTop: 0 },
+  view: { top: 100, bottom: 819, scrollTop: 0 },
   entries: [],
 };
 let queryThrows = false;
@@ -274,7 +278,7 @@ beforeEach(async () => {
       data: { addedCount: 0, firstAddedId: null, version: 'v_8' },
     });
   changesThrows = false;
-  measurement = { view: { top: 100, scrollTop: 0 }, entries: [] };
+  measurement = { view: { top: 100, bottom: 819, scrollTop: 0 }, entries: [] };
   queryThrows = false;
   deferNextQuery = false;
   deferredQueryCallback = null;
@@ -314,7 +318,7 @@ it('shows a blocked state on login failure and ignores disabled actions', async 
   await page.onScrollToUpper.call(context);
   await page.onRefreshNew.call(context);
   await page.onReaderScroll.call(context, { detail: { scrollTop: 10 } });
-  await page.onReaderScroll.call(context, { detail: { scrollTop: 100 } });
+  await page.onReaderScroll.call(context, { detail: { scrollTop: 108 } });
   await page.onHide.call(context);
   await page.onShow.call(context);
   await page.onUnload.call(context);
@@ -335,6 +339,7 @@ it('reads today, restores targets, polls new records', async () => {
     navTitle: '今天',
     dayHeading: '12月28日',
     scrollHeight: 719,
+    readerHeight: 666,
   });
   expect(context.data.view).toMatchObject({
     phase: 'ready',
@@ -353,7 +358,7 @@ it('reads today, restores targets, polls new records', async () => {
   expect(requests.at(-1)?.url).toContain('/api/v1/days/changes');
   await page.onReaderScroll.call(context, { detail: { scrollTop: 40 } });
   expect(context.data.navTitle).toBe('今天');
-  await page.onReaderScroll.call(context, { detail: { scrollTop: 100 } });
+  await page.onReaderScroll.call(context, { detail: { scrollTop: 108 } });
   expect(context.data.navTitle).toBe('12月28日');
   await page.onReaderScroll.call(context, { detail: { scrollTop: 10 } });
   expect(context.data.navTitle).toBe('今天');
@@ -367,7 +372,7 @@ it('reads today, restores targets, polls new records', async () => {
   expect(context.data.view).toMatchObject({ pendingCount: 2, pendingFirstId: 'e4' });
 
   measurement = {
-    view: { top: 100, scrollTop: 0 },
+    view: { top: 100, bottom: 819, scrollTop: 0 },
     entries: [{ id: 'e4', top: 200, bottom: 300 }],
   };
   dayReply = (options, body) => {
@@ -387,9 +392,9 @@ it('reads today, restores targets, polls new records', async () => {
     pendingCount: 0,
     entries: [{ entryId: 'e4' }, { entryId: 'e5' }],
   });
-  expect(context.data.scrollIntoView).toBe('e4');
+  expect(context.data.scrollIntoView).toBe('entry-e4');
   expect(context.data.scrollTop).toBe(100);
-  await page.onReaderScroll.call(context, { detail: { scrollTop: 100 } });
+  await page.onReaderScroll.call(context, { detail: { scrollTop: 108 } });
   expect(context.data.navTitle).toBe('12月28日');
 
   dayReply = (options, body) => {
@@ -417,7 +422,7 @@ it('reads today, restores targets, polls new records', async () => {
   expect(context.data.view.entries.map((item) => item.entryId)).toStrictEqual(['e4', 'e5', 'e6']);
 
   measurement = {
-    view: { top: 100, scrollTop: 0 },
+    view: { top: 100, bottom: 819, scrollTop: 0 },
     entries: [{ id: 'e5', top: 150, bottom: 250 }],
   };
   await page.onScrollToUpper.call(context);
@@ -428,7 +433,7 @@ it('reads today, restores targets, polls new records', async () => {
     'e5',
     'e6',
   ]);
-  expect(context.data.scrollIntoView).toBe('e5');
+  expect(context.data.scrollIntoView).toBe('entry-e5');
   expect(context.data.scrollTop).toBe(0);
   await page.onScrollToUpper.call(context);
   queryThrows = true;
@@ -496,7 +501,7 @@ it('reads today, restores targets, polls new records', async () => {
     });
 
   measurement = {
-    view: { top: 100, scrollTop: 0 },
+    view: { top: 100, bottom: 819, scrollTop: 0 },
     entries: [{ id: 'e2', top: 120, bottom: 220 }],
   };
   const pollAfterHide = poll;
@@ -569,7 +574,7 @@ it('keeps credentials out of storage and keeps an unrendered scroll target pendi
   await flush();
   expect(context.data.view.pendingCount).toBe(1);
 
-  measurement = { view: { top: 100, scrollTop: 0 }, entries: [] };
+  measurement = { view: { top: 100, bottom: 819, scrollTop: 0 }, entries: [] };
   dayReply = (options) =>
     options.success({
       statusCode: 200,
@@ -583,7 +588,7 @@ it('keeps credentials out of storage and keeps an unrendered scroll target pendi
   expect(context.data.scrollTop).toBe(0);
 
   measurement = {
-    view: { top: 100, scrollTop: 0 },
+    view: { top: 100, bottom: 819, scrollTop: 0 },
     entries: [{ id: 'e4', top: 180, bottom: 280 }],
   };
   await page.onReaderScroll.call(context, { detail: { scrollTop: 0 } });
@@ -598,7 +603,7 @@ it('keeps credentials out of storage and keeps an unrendered scroll target pendi
   await flush();
   expect(context.data.view.pendingCount).toBe(1);
   measurement = {
-    view: { top: 100, scrollTop: 80 },
+    view: { top: 100, bottom: 819, scrollTop: 80 },
     entries: [{ id: 'e4', top: 180, bottom: 280 }],
   };
   dayReply = (options) =>
@@ -643,8 +648,12 @@ it('keeps credentials out of storage and keeps an unrendered scroll target pendi
   queryThrows = false;
   expect(context.data.view).toMatchObject({ version: 'v_10', pendingCount: 0 });
 
-  measurement = { view: { top: 100, scrollTop: 0 }, entries: [] };
+  measurement = {
+    view: { top: 100, bottom: 300, scrollTop: 0 },
+    entries: [{ id: 'e4', top: 320, bottom: 420 }],
+  };
   await page.onHide.call(context);
+  expect(storage.get(`little-days.reader-position.${accountKey}.2026-12-28`)).toBeUndefined();
   const persisted: unknown = [...storage.entries()];
   expect(JSON.stringify(persisted)).not.toContain('reader-token');
   expect(JSON.stringify(persisted)).not.toContain('text e4');
@@ -766,7 +775,7 @@ it('ignores stale scroll corrections after unload', async () => {
     });
   await page.onShow.call(first);
   measurement = {
-    view: { top: 100, scrollTop: 0 },
+    view: { top: 100, bottom: 819, scrollTop: 0 },
     entries: [{ id: 'e4', top: 200, bottom: 300 }],
   };
   dayReply = (options) =>
@@ -873,7 +882,7 @@ it('does not let an older unload clear a newer page that already started', async
   await page.onShow.call(old);
   await loadingOld;
   measurement = {
-    view: { top: 100, scrollTop: 0 },
+    view: { top: 100, bottom: 819, scrollTop: 0 },
     entries: [{ id: 'e2', top: 120, bottom: 220 }],
   };
   deferNextQuery = true;

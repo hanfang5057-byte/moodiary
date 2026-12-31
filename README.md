@@ -17,7 +17,7 @@ vp run verify:guardrails
 vp run test:mutation
 ```
 
-单独执行 `vp run build` 会清理并重建 `dist/`，不会执行迁移、上传或部署。今天页与 `append_entry` 工具需要构建期注入服务地址：
+单独执行 `vp run build` 会清理并重建 `dist/`，不会执行迁移、上传或部署。阅读页面与 `append_entry` 工具需要构建期注入服务地址：
 
 ```bash
 LITTLE_DAYS_API_BASE=https://moodiary.hakov.cn vp run build
@@ -64,5 +64,11 @@ Makers 关联 GitHub 的 `main`，根目录为仓库根，构建命令 `npm run 
 - `skills/journal` 只向模型提供 `append_entry`，成功回执包含归属日、条目标识和可选阅读路径，不返回历史内容。小微默认轻润色，只需提交正文。日期和时分分别默认使用服务端当前北京时间，历史空时间不回填。提交结果不明确时不声称成功。
 
 - [正式域名与本地端到端结果](docs/p2-e2e.md) · [模拟器截图](docs/p2-session-e2e.jpg) · [真机待验项](docs/p2-verification.md)
+
+## P3 回忆
+
+从「回忆」按月份和日期查看第一段与记录数，点预览阅读当天全文。搜索提交后显示原文并突出命中词，进入详情定位到对应段落。返回时保留选日或搜索列表。「我的」目前提供账户概览和记录说明，偏好设置留在 P5。
+
+[P3 验证记录](docs/p3-verification.md)
 
 协作约定见 [AGENTS.md](AGENTS.md)，母版设计取舍见 [DESIGN.md](DESIGN.md)。验证命令见 [package.json](package.json)，重要版本后可按需使用 [工程反思技能](.agents/skills/engineering-retrospective/SKILL.md)。

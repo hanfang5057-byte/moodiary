@@ -5,11 +5,13 @@ import { restoreScrollTop, type EntryRect, type ReadingPosition } from './positi
 export interface ReaderMeasurement {
   readonly scrollTop: number;
   readonly viewportTop: number;
+  readonly viewportBottom: number;
   readonly entries: readonly EntryRect[];
 }
 
 const viewSchema = z.object({
   top: z.number(),
+  bottom: z.number(),
   scrollTop: z.number(),
 });
 
@@ -37,9 +39,14 @@ export function measureReader(): Promise<ReaderMeasurement> {
         resolve({
           scrollTop: view.scrollTop,
           viewportTop: view.top,
+          viewportBottom: view.bottom,
           entries: rects
             .filter((rect) => rect.id.length > 0)
-            .map((rect) => ({ id: rect.id, top: rect.top, bottom: rect.bottom })),
+            .map((rect) => ({
+              id: rect.id.replace(/^entry-/, ''),
+              top: rect.top,
+              bottom: rect.bottom,
+            })),
         });
       });
     } catch (error: unknown) {

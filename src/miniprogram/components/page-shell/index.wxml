@@ -2,9 +2,9 @@
   <view class="page-shell-header" style="padding-top: {{statusBarHeight}}px;">
     <view
       class="page-shell-nav"
-      style="height: {{navBarHeight}}px; padding-right: {{menuRightInset}}px;"
+      style="height: {{navBarHeight}}px;"
     >
-      <view wx:if="{{showBack}}" class="page-shell-back" bindtap="goBack">{{backLabel}}</view>
+      <view wx:if="{{showBack}}" class="page-shell-back" bindtap="goBack" aria-label="{{backLabel}}"><image src="/assets/back.png" style="width:20px;height:20px"/></view>
       <text class="page-shell-title">{{title}}</text>
     </view>
     <text wx:if="{{subtitle}}" class="page-shell-subtitle">{{subtitle}}</text>

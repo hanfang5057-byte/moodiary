@@ -1,0 +1,5 @@
+@import '../../reader/paper.wxss';
+.target {
+  background: #e3f3e8;
+  border-radius: 8px;
+}

@@ -1,0 +1,29 @@
+<import src="../../reader/paper.wxml"/>
+<page-shell title="回忆">
+<scroll-view type="list" scroll-y style="height:{{height}}px" show-scrollbar="{{false}}">
+<view class="paper" style="min-height:{{height-53}}px">
+ <image class="rings" src="/assets/rings.png"/>
+ <block wx:if="{{month}}">
+ <view class="row toolbar">
+ <picker mode="date" fields="month" value="{{month}}" end="{{today}}" bindchange="onPick"><view>{{title}}</view></picker>
+ <image class="icon" src="/assets/prev.png" bindtap="onPrev" aria-label="上个月"/>
+ <image class="icon {{month===currentMonth?'dim':''}}" src="/assets/next.png" bindtap="onNext" aria-label="下个月"/>
+ <navigator url="/pages/search/index" class="find" aria-label="搜索日记"><image class="icon" src="/assets/find.png"/></navigator>
+ </view>
+ <view class="row grid">
+ <view class="cell week" wx:for="{{week}}" wx:key="*this">{{item}}</view>
+ <view wx:for="{{cells}}" wx:key="day" class="cell">
+ <view wx:if="{{item.number>0}}" class="date {{item.day===today?'today':''}} {{item.day===day?'selected':''}} {{item.day>today?'dim':''}}" data-day="{{item.day}}" bindtap="onDay">{{item.number}}<view wx:if="{{item.marked}}" class="dot"/></view>
+ </view>
+ </view>
+ </block>
+ <view wx:if="{{busy}}" class="message center">正在翻阅…</view>
+ <view wx:elif="{{error}}" class="center"><view class="message">{{error}}</view><view class="action" bindtap="onRetry">重新加载</view></view>
+ <block wx:else>
+ <view class="row summary">{{caption}}<text class="count">{{count}} 条记录</text></view>
+ <navigator wx:if="{{count}}" url="/pages/detail/index?day={{day}}">
+ <view class="time">{{time}}</view><view class="body excerpt">{{text}}</view><view class="link">查看当天日记 〉</view>
+ </navigator>
+ <view wx:else class="center"><view class="message">这一天还没有记录</view><view class="action" data-day="{{today}}" bindtap="goToday">回到今天</view></view>
+ </block>
+</view></scroll-view></page-shell>

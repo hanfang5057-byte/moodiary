@@ -1,0 +1,85 @@
+@import '../../reader/paper.wxss';
+.toolbar {
+  padding: 27px 0 10px;
+  font-size: 21px;
+  font-weight: 600;
+  justify-content: space-between;
+}
+.icon {
+  width: 22px;
+  height: 22px;
+  padding: 6px;
+  display: block;
+}
+.find {
+  border-left: 1px solid #e4e9e1;
+  padding-left: 10px;
+}
+.grid {
+  flex-wrap: wrap;
+  border-bottom: 1px solid #d5ded5;
+  padding-bottom: 18px;
+}
+.cell {
+  width: 14.285%;
+  height: 88rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+}
+.week {
+  color: #68726c;
+  font-size: 14px;
+  height: 36px;
+}
+.date {
+  position: relative;
+  text-align: center;
+  width: 74rpx;
+  height: 74rpx;
+  line-height: 74rpx;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+.today {
+  border: 1px solid #38875f;
+  color: #287951;
+}
+.selected {
+  background: #327d57;
+  color: white;
+}
+.dim {
+  opacity: 0.25;
+}
+.dot {
+  position: absolute;
+  bottom: 4rpx;
+  left: 45%;
+  width: 8rpx;
+  height: 8rpx;
+  border-radius: 50%;
+  background: #38875f;
+}
+.selected .dot {
+  background: white;
+}
+.summary {
+  justify-content: space-between;
+  font-size: 17px;
+  font-weight: 600;
+  margin: 20px 0;
+}
+.count {
+  font-size: 14px;
+  color: #38875f;
+}
+.excerpt {
+  max-height: 58px;
+  overflow: hidden;
+}
+.center {
+  text-align: center;
+  margin-top: 28px;
+}
