@@ -30,7 +30,7 @@
     </view>
     <view class="card">
       <text class="card-title">3. 小微独立探针</text>
-      <text class="desc">在小微中明确说「调用小满日记 P0 探针检查运行环境」，无需打开本页面。用「检查这张图片」并附图片可验证临时文件读取。</text>
+      <text class="desc">在小微中明确说「调用说一句日记 P0 探针检查运行环境」，无需打开本页面。用「检查这张图片」并附图片可验证临时文件读取。</text>
       <text class="desc">账户探针会让助手使用你提供的 HTTPS 部署地址；回执中的 accountKey 应与本页一致。</text>
     </view>
   </scroll-view>

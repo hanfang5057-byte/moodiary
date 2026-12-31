@@ -208,3 +208,14 @@ it('keeps the serialized queue usable after an unexpected task failure', async (
   await expect(getOperationKey('A', throwing)).rejects.toThrow('fingerprint boom');
   expect((await getOperationKey('A', request)).ok).toBe(true);
 });
+
+it.each(['fail', 'throw'])(
+  'uses the login UUID when wx.getRandomValues reports %s',
+  async (mode) => {
+    randomFails = mode === 'fail';
+    randomThrows = mode === 'throw';
+    expect(
+      await getOperationKey('A', request, undefined, 'req_12345678-1234-4234-8234-123456789abc'),
+    ).toStrictEqual({ ok: true, value: 'op_12345678123442348234123456789abc' });
+  },
+);

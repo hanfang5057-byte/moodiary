@@ -65,8 +65,8 @@ export const entrySchema = z.strictObject({
 export type Entry = z.infer<typeof entrySchema>;
 
 export const appendEntryRequestSchema = z.strictObject({
-  day: daySchema,
-  time: timeSchema.nullable(),
+  day: daySchema.optional(),
+  time: timeSchema.nullable().optional(),
   text: z
     .string()
     .trim()

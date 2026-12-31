@@ -1,5 +1,9 @@
 # P2 文字日记端到端验证
 
+## 独立 Skill 本地调试 · 2026-12-31
+
+微信开发者工具 Nightly 2.02.2612302、基础库 3.18.1。独立 Skill 拒绝本地自签名证书，且没有 `wx.getRandomValues`。隔离调试包使用回环代理、模拟登录和本地 PGlite，不用于上传。原子接口仅传合成正文，使用登录响应的 `X-Request-Id` 中的 UUID 生成操作键，追加返回 201，回读为北京时间 16:00，入库时间为 UTC 08:00。此验证不覆盖线上微信身份兑换或真机。
+
 ## 正式域名 · 2026-12-31
 
 [main 提交 cde1131](https://github.com/hanfang5057-byte/moodiary/commit/cde1131b523f0d16fc71ec69eed5e2bd958c3d3c) 由 GitHub 推送触发 Makers 生产部署 `dpoejftf09cx`。平台执行了数据库迁移并发布云函数。微信开发者工具使用基础库 3.18.1、真实 AppID 和 `https://moodiary.hakov.cn`，开启 `setting.urlCheck`，无本地关闭校验的覆盖配置。

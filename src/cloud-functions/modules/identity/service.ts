@@ -4,7 +4,7 @@ import type {
   SessionRequest,
   SessionResponse,
 } from '../../../shared/contracts/identity.js';
-import { todayInZone } from '../../../shared/datetime.js';
+import { DEFAULT_TIME_ZONE, todayInZone } from '../../../shared/datetime.js';
 import { MAX_TOKEN_CODE_POINTS } from '../../../shared/limits.js';
 import { err, ok, type Result } from '../../../shared/result.js';
 import type { Clock } from '../../ports.js';
@@ -37,8 +37,8 @@ export async function createSession(
     token: issued.token,
     expiresAt: deps.clock.toUtcIso(expiresAtMs),
     accountKey: created.value.accountKey,
-    zone: created.value.zone,
-    today: todayInZone(now, created.value.zone),
+    zone: DEFAULT_TIME_ZONE,
+    today: todayInZone(now, DEFAULT_TIME_ZONE),
   });
 }
 
@@ -56,7 +56,7 @@ export function readBearerToken(authorization: string | null): string | null {
 function toPrincipal(session: StoredSession): Principal {
   return {
     accountKey: session.accountKey,
-    zone: session.zone,
+    zone: DEFAULT_TIME_ZONE,
   };
 }
 
@@ -109,8 +109,8 @@ export async function readAccountSummary(
     return err(summary.error);
   }
   return ok({
-    today: todayInZone(deps.clock.nowMs(), summary.value.zone),
-    zone: summary.value.zone,
+    today: todayInZone(deps.clock.nowMs(), DEFAULT_TIME_ZONE),
+    zone: DEFAULT_TIME_ZONE,
     displayName: summary.value.displayName,
     dayCount: summary.value.dayCount,
     latestDay: summary.value.latestDay,

@@ -8,7 +8,7 @@ function sha256(value: string): string {
 
 it('hashes arbitrary values with SHA-256 hex', () => {
   expect(sha256Digest.sha256('')).toBe(sha256(''));
-  expect(sha256Digest.sha256('小满日记')).toBe(sha256('小满日记'));
+  expect(sha256Digest.sha256('说一句日记')).toBe(sha256('说一句日记'));
 });
 
 it('issues opaque session tokens and derives token and login-code hashes', () => {

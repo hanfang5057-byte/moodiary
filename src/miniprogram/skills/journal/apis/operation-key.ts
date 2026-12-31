@@ -65,7 +65,16 @@ function writePending(
   }
 }
 
-function randomOperationKey(): Promise<Result<string, 'UNAVAILABLE'>> {
+function randomOperationKey(requestId?: string): Promise<Result<string, 'UNAVAILABLE'>> {
+  // The independent Skill may lack wx.getRandomValues. Each append opens a fresh
+  // session whose X-Request-Id is issued by createRequestId using randomUUID.
+  function fromSession(): Result<string, 'UNAVAILABLE'> {
+    const uuid = /^req_([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/.exec(
+      requestId ?? '',
+    )?.[1];
+    return uuid ? ok('op_' + uuid.replace(/-/g, '')) : err('UNAVAILABLE');
+  }
+  if (typeof wx.getRandomValues !== 'function') return Promise.resolve(fromSession());
   return new Promise((resolve) => {
     try {
       wx.getRandomValues({
@@ -76,11 +85,11 @@ function randomOperationKey(): Promise<Result<string, 'UNAVAILABLE'>> {
           resolve(ok(`op_${hex}`));
         },
         fail() {
-          resolve(err('UNAVAILABLE'));
+          resolve(fromSession());
         },
       });
     } catch {
-      resolve(err('UNAVAILABLE'));
+      resolve(fromSession());
     }
   });
 }
@@ -95,6 +104,7 @@ export function getOperationKey(
   account: string,
   input: AppendEntryRequest,
   operation?: string,
+  requestId?: string,
 ): Promise<Result<string, OperationFailure>> {
   return serialize(async () => {
     const stored = readPending(account);
@@ -110,7 +120,7 @@ export function getOperationKey(
       return err({ candidate: matches.length === 1 ? single.key : null });
     }
     if (stored.value.length >= MAX_PENDING_OPERATIONS) return err('PENDING_LIMIT');
-    const generated = await randomOperationKey();
+    const generated = await randomOperationKey(requestId);
     if (!generated.ok) return generated;
     const written = writePending(account, [...stored.value, { fingerprint, key: generated.value }]);
     return written.ok ? generated : written;

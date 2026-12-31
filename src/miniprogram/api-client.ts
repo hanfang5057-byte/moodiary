@@ -34,7 +34,7 @@ export interface ApiFailure {
   readonly requestId: string | null;
 }
 
-export type ApiResult<T> = Result<T, ApiFailure>;
+export type ApiResult<T> = Result<T, ApiFailure> & { readonly requestId?: string };
 
 export interface ApiRequestOptions {
   readonly baseUrl: string;
@@ -84,7 +84,12 @@ export function requestApi<T>(
         if (result.statusCode >= 200 && result.statusCode < 300) {
           const parsed = schema.safeParse(data);
           if (parsed.success) {
-            resolve(ok(parsed.data));
+            const requestId: unknown = Object.entries(result.header ?? {}).find(
+              ([key]) => key.toLowerCase() === 'x-request-id',
+            )?.[1];
+            resolve(
+              typeof requestId === 'string' ? { ...ok(parsed.data), requestId } : ok(parsed.data),
+            );
             return;
           }
           resolve(err(unavailable(null)));

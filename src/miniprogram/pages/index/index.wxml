@@ -1,7 +1,7 @@
 <view class="screen" style="padding-top: {{statusBarHeight}}px;">
   <view class="top">
     <view class="nav-row" style="padding-right: {{menuRightInset}}px;">
-      <text class="nav-title">小满日记 P0</text>
+      <text class="nav-title">说一句日记 P0</text>
       <navigator class="diag-link" url="/pages/diag/index" hover-class="none">技术诊断</navigator>
     </view>
     <text class="device-line">{{deviceLabel}}</text>
