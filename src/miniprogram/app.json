@@ -1,0 +1,40 @@
+{
+  "renderer": "skyline",
+  "componentFramework": "glass-easel",
+  "lazyCodeLoading": "requiredComponents",
+  "rendererOptions": {
+    "skyline": {
+      "defaultDisplayBlock": true,
+      "defaultContentBox": true,
+      "tagNameStyleIsolation": "legacy",
+      "enableScrollViewAutoSize": true,
+      "keyframeStyleIsolation": "legacy",
+      "disableABTest": true,
+      "sdkVersionBegin": "3.0.2",
+      "sdkVersionEnd": "15.255.255"
+    }
+  },
+  "pages": ["pages/today/index"],
+  "subPackages": [
+    {
+      "root": "skills",
+      "independent": true,
+      "pages": []
+    }
+  ],
+  "agent": {
+    "skills": [
+      {
+        "name": "littleDaysJournal",
+        "description": "小满日记文字记录：把用户明确要记的一件事按发生日期、可空时间和原文追加到小满日记；不读取或修改其他记录。",
+        "path": "skills/journal"
+      }
+    ]
+  },
+  "window": {
+    "navigationBarTitleText": "小满日记",
+    "navigationStyle": "custom",
+    "backgroundColor": "#f7f1e5",
+    "backgroundTextStyle": "dark"
+  }
+}

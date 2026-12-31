@@ -1,0 +1,143 @@
+{
+  "sessionReaderRequest": {
+    "code": "reader-login-code"
+  },
+  "sessionReaderResponse": {
+    "token": "reader-token",
+    "expiresAt": "2026-12-28T02:00:00.000Z",
+    "accountKey": "11111111-1111-4111-8111-111111111111",
+    "zone": "Asia/Shanghai",
+    "today": "2026-12-28"
+  },
+  "sessionWriterRequest": {
+    "code": "writer-login-code"
+  },
+  "sessionWriterResponse": {
+    "token": "writer-token",
+    "expiresAt": "2026-12-28T01:00:00.000Z",
+    "accountKey": "11111111-1111-4111-8111-111111111111",
+    "zone": "Asia/Shanghai",
+    "today": "2026-12-28"
+  },
+  "accountResponse": {
+    "today": "2026-12-28",
+    "zone": "Asia/Shanghai",
+    "displayName": null,
+    "dayCount": 2,
+    "latestDay": "2026-12-27"
+  },
+  "appendRequest": {
+    "day": "2026-12-26",
+    "time": "08:10",
+    "text": "在楼下吃了一碗面。",
+    "mediaIds": ["33333333-3333-4333-8333-333333333333"]
+  },
+  "appendResponse": {
+    "entryId": "22222222-2222-4222-8222-222222222222",
+    "day": "2026-12-26",
+    "recordedAt": "2026-12-27T00:20:00.000Z",
+    "version": "v_7"
+  },
+  "monthRequest": {
+    "month": "2026-12"
+  },
+  "monthResponse": {
+    "days": [
+      {
+        "day": "2026-12-26",
+        "count": 1
+      },
+      {
+        "day": "2026-12-27",
+        "count": 1
+      }
+    ]
+  },
+  "dayReadRequest": {
+    "day": "2026-12-26",
+    "limit": 20
+  },
+  "dayReadResponse": {
+    "items": [
+      {
+        "entryId": "22222222-2222-4222-8222-222222222222",
+        "day": "2026-12-26",
+        "time": "08:10",
+        "text": "在楼下吃了一碗面。",
+        "recordedAt": "2026-12-27T00:20:00.000Z",
+        "media": [
+          {
+            "id": "33333333-3333-4333-8333-333333333333",
+            "kind": "image",
+            "name": "早餐.jpg",
+            "mime": "image/jpeg",
+            "bytes": 182032,
+            "hasThumb": true,
+            "width": 1080,
+            "height": 810
+          }
+        ]
+      }
+    ],
+    "total": 1,
+    "version": "v_7",
+    "before": null,
+    "after": "cursor-after"
+  },
+  "changesRequest": {
+    "day": "2026-12-26",
+    "sinceVersion": "v_6"
+  },
+  "changesResponse": {
+    "addedCount": 1,
+    "firstAddedId": "22222222-2222-4222-8222-222222222222",
+    "version": "v_7"
+  },
+  "searchRequest": {
+    "query": "面",
+    "limit": 20
+  },
+  "searchResponse": {
+    "items": [
+      {
+        "entryId": "22222222-2222-4222-8222-222222222222",
+        "day": "2026-12-26",
+        "time": "08:10",
+        "text": "在楼下吃了一碗面。",
+        "recordedAt": "2026-12-27T00:20:00.000Z",
+        "media": []
+      }
+    ],
+    "next": null
+  },
+  "errors": {
+    "forbidden": {
+      "error": {
+        "code": "FORBIDDEN",
+        "retryable": false
+      },
+      "requestId": "req_1"
+    },
+    "sessionExpired": {
+      "error": {
+        "code": "SESSION_EXPIRED",
+        "retryable": false
+      },
+      "requestId": "req_2"
+    },
+    "unavailable": {
+      "error": {
+        "code": "UNAVAILABLE",
+        "retryable": true
+      },
+      "requestId": "req_4"
+    },
+    "keyConflict": {
+      "error": {
+        "code": "KEY_CONFLICT",
+        "retryable": false
+      },
+      "requestId": "req_3"
+    }
+  }
+}

@@ -7,6 +7,11 @@ coverage/
 .env
 .env.*
 !.env.example
+.edgeone/
 *.tsbuildinfo
 *.log
 .DS_Store
+project.private.config.json
+
+/cloud-functions/*
+!/cloud-functions/.little-days-generated

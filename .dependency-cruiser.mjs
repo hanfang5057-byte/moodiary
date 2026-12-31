@@ -15,42 +15,67 @@ export default {
       name: 'modules-cannot-import-adapters',
       severity: 'error',
       comment: 'Business modules define ports; adapters implement them.',
-      from: { path: '^src/modules/' },
-      to: { path: '^src/adapters/' },
+      from: { path: '^src/cloud-functions/modules/' },
+      to: { path: '^src/cloud-functions/adapters/' },
     },
     {
       name: 'shared-cannot-import-modules-or-adapters',
       severity: 'error',
       comment: 'Shared code must stay independent of business modules and adapters.',
       from: { path: '^src/shared/' },
-      to: { path: '^src/(modules|adapters)/' },
+      to: { path: '^src/(?!shared/)' },
     },
     {
-      name: 'main-is-not-a-library',
+      name: 'no-tooling-imports',
       severity: 'error',
-      comment:
-        'Only the runtime composes the application entry; application code must not import it.',
-      from: { path: '^src/', pathNot: '^src/main\\.ts$' },
-      to: { path: '^src/main\\.ts$' },
+      from: { path: '^src/' },
+      to: { path: '^(scripts/|type-tests/|vite\\.config\\.ts$)' },
+    },
+    {
+      name: 'client-isolated',
+      severity: 'error',
+      from: { path: '^src/miniprogram/' },
+      to: { path: '^src/(?!shared/|miniprogram/)' },
+    },
+    {
+      name: 'server-isolated',
+      severity: 'error',
+      from: { path: '^src/cloud-functions/' },
+      to: { path: '^src/(?!shared/|cloud-functions/)' },
+    },
+    {
+      name: 'no-node-in-portable-code',
+      severity: 'error',
+      from: { path: '^src/(shared|miniprogram)/', pathNot: '\\.test\\.ts$' },
+      to: { dependencyTypes: ['core'] },
+    },
+    {
+      name: 'api-is-not-a-library',
+      severity: 'error',
+      from: { path: '^src/', pathNot: '\\.test\\.ts$' },
+      to: { path: '^src/cloud-functions/api/' },
     },
     {
       name: 'module-public-entry-only',
       severity: 'error',
       comment: 'Code outside modules may only import a business module through its index.ts entry.',
-      from: { path: '^src/(?!modules/)' },
+      from: { path: '^src/(?!cloud-functions/modules/)' },
       to: {
-        path: '^src/modules/[^/]+/.+',
-        pathNot: '^src/modules/[^/]+/index\\.ts$',
+        path: '^src/cloud-functions/modules/[^/]+/.+',
+        pathNot: '^src/cloud-functions/modules/[^/]+/index\\.ts$',
       },
     },
     {
       name: 'cross-module-public-entry-only',
       severity: 'error',
       comment: 'One business module may only use another through the target module index.ts entry.',
-      from: { path: '^src/modules/([^/]+)/.+' },
+      from: { path: '^src/cloud-functions/modules/([^/]+)/.+' },
       to: {
-        path: '^src/modules/[^/]+/.+',
-        pathNot: ['^src/modules/$1/.+', '^src/modules/[^/]+/index\\.ts$'],
+        path: '^src/cloud-functions/modules/[^/]+/.+',
+        pathNot: [
+          '^src/cloud-functions/modules/$1/.+',
+          '^src/cloud-functions/modules/[^/]+/index\\.ts$',
+        ],
       },
     },
     {
@@ -92,7 +117,7 @@ export default {
       severity: 'error',
       comment:
         'Business modules and shared code must receive filesystem, network, process, randomness and dynamic-loading capabilities through ports.',
-      from: { path: '^src/(modules|shared)/' },
+      from: { path: '^src/(cloud-functions/modules|shared)/' },
       to: {
         dependencyTypes: ['core'],
         path: restricted.core,
@@ -103,7 +128,7 @@ export default {
       severity: 'error',
       comment:
         'Business modules and shared code must use an injected port, not a network client library.',
-      from: { path: '^src/(modules|shared)/' },
+      from: { path: '^src/(cloud-functions/modules|shared)/' },
       to: {
         path: `^node_modules/${restricted.client}`,
       },

@@ -16,6 +16,15 @@ jobs:
     name: verify
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: little_days_ci
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 15
     steps:
       - name: Check out source without persisted credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,7 +42,19 @@ jobs:
         run: vp install --frozen-lockfile
 
       - name: Run the unified quality gate
+        env:
+          LITTLE_DAYS_CI_POSTGRES: '1'
         run: vp run verify
 
       - name: Verify engineering guardrails
         run: vp run verify:guardrails
+
+      - name: Check Makers Git output and static boundary
+        run: |
+          npm run build:makers
+          touch cloud-functions/api/stale.js
+          npm run build:makers
+          diff -r dist/makers/cloud-functions/api cloud-functions/api
+          test -f cloud-functions/api/v1/session.js
+          test ! -e dist/miniprogram
+          test "$(find dist/makers/public -type f)" = dist/makers/public/robots.txt

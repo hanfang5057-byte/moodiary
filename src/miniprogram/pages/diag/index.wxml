@@ -1,0 +1,37 @@
+<page-shell
+  title="P0 技术诊断"
+  subtitle="{{deviceLabel}}"
+  show-back="{{true}}"
+  back-label="返回样张"
+  back-url="/pages/index/index"
+>
+  <scroll-view class="body" scroll-y type="list" style="height: {{scrollHeight}}px;">
+    <view class="card">
+      <text class="card-title">云端诊断地址</text>
+      <input
+        class="input"
+        value="{{apiBase}}"
+        placeholder="https://your-makers.example"
+        bindinput="onApiBaseInput"
+      />
+      <text class="hint">仅在隔离测试环境设置 P0_DIAGNOSTICS=true；不要把密钥写进小程序。</text>
+    </view>
+    <view class="card">
+      <text class="card-title">1. 账户映射与来源观察</text>
+      <text class="desc">读端与小微分别调用同一接口后比较 accountKey。接口不返回 token、openid 或日记内容。</text>
+      <button class="action" bindtap="onProbeAccount">验证当前微信账户</button>
+      <text class="result">{{accountStatus}}</text>
+    </view>
+    <view class="card">
+      <text class="card-title">2. Makers 数据库事务</text>
+      <text class="desc">写入两条探针记录，再强制失败一次，确认失败批次回滚并清理成功批次。</text>
+      <button class="action" bindtap="onProbeTransaction">验证事务回滚</button>
+      <text class="result">{{transactionStatus}}</text>
+    </view>
+    <view class="card">
+      <text class="card-title">3. 小微独立探针</text>
+      <text class="desc">在小微中明确说「调用小满日记 P0 探针检查运行环境」，无需打开本页面。用「检查这张图片」并附图片可验证临时文件读取。</text>
+      <text class="desc">账户探针会让助手使用你提供的 HTTPS 部署地址；回执中的 accountKey 应与本页一致。</text>
+    </view>
+  </scroll-view>
+</page-shell>

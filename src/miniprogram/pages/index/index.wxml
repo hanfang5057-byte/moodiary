@@ -1,0 +1,38 @@
+<view class="screen" style="padding-top: {{statusBarHeight}}px;">
+  <view class="top">
+    <view class="nav-row" style="padding-right: {{menuRightInset}}px;">
+      <text class="nav-title">小满日记 P0</text>
+      <navigator class="diag-link" url="/pages/diag/index" hover-class="none">技术诊断</navigator>
+    </view>
+    <text class="device-line">{{deviceLabel}}</text>
+    <view class="control-row">
+      <view class="chip {{presetId === 'small' ? 'chip-active' : ''}}" bindtap="useSmall">小</view>
+      <view class="chip {{presetId === 'standard' ? 'chip-active' : ''}}" bindtap="useStandard">标准</view>
+      <view class="chip {{presetId === 'large' ? 'chip-active' : ''}}" bindtap="useLarge">大</view>
+      <view class="chip {{presetId === 'xlarge' ? 'chip-active' : ''}}" bindtap="useXLarge">特大</view>
+      <view class="chip {{showLines ? 'chip-active' : ''}}" bindtap="toggleLines">横线</view>
+    </view>
+  </view>
+  <scroll-view
+    class="reader"
+    scroll-y
+    type="list"
+    enhanced
+    show-scrollbar="{{false}}"
+    style="height: {{scrollHeight}}px;"
+  >
+    <view class="entry" wx:for="{{entries}}" wx:key="entryId" id="{{item.entryId}}">
+      <view class="entry-head">
+        <text class="entry-time">{{item.time === null ? '时间未记' : item.time}}</text>
+        <text class="entry-id">{{item.entryId}}</text>
+      </view>
+      <view class="entry-text" style="{{textStyle}}">
+        <text>{{item.text}}</text>
+      </view>
+      <view wx:if="{{item.showMedia}}" class="media-block">
+        <image class="media-image" src="/assets/p0-media.png" mode="widthFix" />
+        <text class="media-caption">媒体独占块 · 横线不穿过媒体</text>
+      </view>
+    </view>
+  </scroll-view>
+</view>

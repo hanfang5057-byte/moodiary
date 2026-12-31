@@ -1,0 +1,129 @@
+import '../../../zod-config.js';
+import { z } from 'zod';
+import type { AppendEntryRequest } from '../../../../shared/contracts/journal.js';
+import { err, ok, type Result } from '../../../../shared/result.js';
+
+const storageKey = (account: string) => 'little-days.append.pending-operations.' + account;
+const MAX_PENDING_OPERATIONS = 50;
+
+const pendingOperationSchema = z.strictObject({
+  fingerprint: z.string().length(16),
+  key: z.string().min(1).max(128),
+});
+
+const pendingSchema = z.array(pendingOperationSchema);
+
+type PendingOperation = z.infer<typeof pendingOperationSchema>;
+
+let queue: Promise<void> = Promise.resolve();
+
+function serialize<T>(task: () => Promise<T> | T): Promise<T> {
+  const run = queue.then(task, task);
+  queue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+function fnv1a(value: string, seed: number): string {
+  let hash = seed >>> 0;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16_777_619) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+export function appendFingerprint(input: AppendEntryRequest): string {
+  const value = JSON.stringify([input.day, input.time, input.text, input.mediaIds]);
+  return `${fnv1a(value, 2_166_136_261)}${fnv1a(value, 2_654_435_761)}`;
+}
+
+function readPending(account: string): Result<readonly PendingOperation[], 'UNAVAILABLE'> {
+  try {
+    const stored: unknown = wx.getStorageSync(storageKey(account));
+    if (stored === '' || stored === undefined) {
+      return ok([]);
+    }
+    const parsed = pendingSchema.safeParse(stored);
+    return parsed.success ? ok(parsed.data) : err('UNAVAILABLE');
+  } catch {
+    return err('UNAVAILABLE');
+  }
+}
+
+function writePending(
+  account: string,
+  operations: readonly PendingOperation[],
+): Result<void, 'UNAVAILABLE'> {
+  try {
+    wx.setStorageSync(storageKey(account), operations);
+    return ok(undefined);
+  } catch {
+    return err('UNAVAILABLE');
+  }
+}
+
+function randomOperationKey(): Promise<Result<string, 'UNAVAILABLE'>> {
+  return new Promise((resolve) => {
+    try {
+      wx.getRandomValues({
+        length: 16,
+        success(result) {
+          const bytes = new Uint8Array(result.randomValues);
+          const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+          resolve(ok(`op_${hex}`));
+        },
+        fail() {
+          resolve(err('UNAVAILABLE'));
+        },
+      });
+    } catch {
+      resolve(err('UNAVAILABLE'));
+    }
+  });
+}
+
+type OperationFailure =
+  | 'UNAVAILABLE'
+  | 'PENDING_LIMIT'
+  | 'NO_MATCH'
+  | { readonly candidate: string | null };
+
+export function getOperationKey(
+  account: string,
+  input: AppendEntryRequest,
+  operation?: string,
+): Promise<Result<string, OperationFailure>> {
+  return serialize(async () => {
+    const stored = readPending(account);
+    if (!stored.ok) return stored;
+    const fingerprint = appendFingerprint(input);
+    const matches = stored.value.filter((item) => item.fingerprint === fingerprint);
+    // Only an explicit retry may reuse a key. Never generate a replacement for a lost key.
+    if (operation !== undefined && operation !== 'new') {
+      return matches.some((item) => item.key === operation) ? ok(operation) : err('NO_MATCH');
+    }
+    const [single] = matches;
+    if (operation === undefined && single !== undefined) {
+      return err({ candidate: matches.length === 1 ? single.key : null });
+    }
+    if (stored.value.length >= MAX_PENDING_OPERATIONS) return err('PENDING_LIMIT');
+    const generated = await randomOperationKey();
+    if (!generated.ok) return generated;
+    const written = writePending(account, [...stored.value, { fingerprint, key: generated.value }]);
+    return written.ok ? generated : written;
+  });
+}
+
+export function releaseOperationKey(account: string, key: string): Promise<void> {
+  return serialize(() => {
+    const stored = readPending(account);
+    if (stored.ok)
+      writePending(
+        account,
+        stored.value.filter((item) => item.key !== key),
+      );
+  });
+}

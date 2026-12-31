@@ -6,7 +6,11 @@
     "configFile": "vite.config.ts",
     "related": true
   },
-  "mutate": ["src/modules/**/service.ts", "src/shared/**/*.ts", "!src/**/*.test.ts"],
+  "mutate": [
+    "src/cloud-functions/modules/**/service.ts",
+    "src/shared/**/*.ts",
+    "!src/**/*.test.ts"
+  ],
   "coverageAnalysis": "perTest",
   "reporters": ["clear-text", "progress", "json"],
   "jsonReporter": {

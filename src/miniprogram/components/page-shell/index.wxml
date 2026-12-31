@@ -1,0 +1,15 @@
+<view class="page-shell" style="{{themeStyle}}">
+  <view class="page-shell-header" style="padding-top: {{statusBarHeight}}px;">
+    <view
+      class="page-shell-nav"
+      style="height: {{navBarHeight}}px; padding-right: {{menuRightInset}}px;"
+    >
+      <view wx:if="{{showBack}}" class="page-shell-back" bindtap="goBack">{{backLabel}}</view>
+      <text class="page-shell-title">{{title}}</text>
+    </view>
+    <text wx:if="{{subtitle}}" class="page-shell-subtitle">{{subtitle}}</text>
+  </view>
+  <view class="page-shell-body" style="padding-bottom: {{safeAreaBottom}}px;">
+    <slot></slot>
+  </view>
+</view>

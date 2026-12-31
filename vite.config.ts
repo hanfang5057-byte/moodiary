@@ -2,15 +2,18 @@ import { defineConfig } from 'vite-plus';
 import restricted from './scripts/restricted-imports.json' with { type: 'json' };
 
 export default defineConfig({
+  define: {
+    LITTLE_DAYS_BUILD_API_BASE: JSON.stringify(process.env.LITTLE_DAYS_API_BASE ?? ''),
+  },
   fmt: {
-    ignorePatterns: ['dist/**', 'coverage/**', 'node_modules/**', 'pnpm-lock.yaml'],
+    ignorePatterns: ['dist/**', 'coverage/**', 'node_modules/**', 'pnpm-lock.yaml', '.agents/**'],
     printWidth: 100,
     singleQuote: true,
     semi: true,
     trailingComma: 'all',
   },
   lint: {
-    ignorePatterns: ['dist/**', 'coverage/**', 'node_modules/**'],
+    ignorePatterns: ['dist/**', 'coverage/**', 'node_modules/**', '.agents/**'],
     categories: {
       correctness: 'error',
       suspicious: 'error',
@@ -106,7 +109,7 @@ export default defineConfig({
         },
       },
       {
-        files: ['src/modules/**/*.ts', 'src/shared/**/*.ts'],
+        files: ['src/cloud-functions/modules/**/*.ts', 'src/shared/**/*.ts'],
         rules: {
           'no-eval': 'error',
           'no-implied-eval': 'error',
@@ -166,7 +169,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
-      exclude: ['src/**/*.test.ts', 'src/main.ts'],
+      exclude: ['src/**/*.test.ts'],
       reporter: ['text', 'json'],
       reportsDirectory: 'coverage',
       thresholds: {
@@ -182,14 +185,5 @@ export default defineConfig({
         },
       },
     },
-  },
-  pack: {
-    entry: ['src/main.ts'],
-    format: ['esm'],
-    platform: 'node',
-    target: 'node22',
-    dts: false,
-    clean: true,
-    sourcemap: true,
   },
 });

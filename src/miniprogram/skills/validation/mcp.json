@@ -1,0 +1,89 @@
+{
+  "apis": [
+    {
+      "name": "probeRuntime",
+      "description": "读取小微独立运行环境的平台、系统、机型、微信版本、基础库版本与窗口尺寸。仅在用户明确要求运行小满日记 P0 运行环境探针时调用。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "platform": { "type": "string" },
+          "system": { "type": "string" },
+          "model": { "type": "string" },
+          "wechatVersion": { "type": "string" },
+          "sdkVersion": { "type": "string" },
+          "language": { "type": "string" },
+          "windowWidth": { "type": "number" },
+          "windowHeight": { "type": "number" }
+        },
+        "required": [
+          "platform",
+          "system",
+          "model",
+          "wechatVersion",
+          "sdkVersion",
+          "language",
+          "windowWidth",
+          "windowHeight"
+        ]
+      }
+    },
+    {
+      "name": "probeImage",
+      "description": "检查用户本轮在小微中提供的图片能否作为本地临时文件读取，只返回可用性、宽高、类型和方向，不上传或保存。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "imagePath": {
+            "type": "string",
+            "format": "image",
+            "description": "平台在本轮传入的图片本地路径"
+          }
+        },
+        "required": ["imagePath"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "available": { "type": "boolean" },
+          "width": { "type": "number" },
+          "height": { "type": "number" },
+          "type": { "type": "string" },
+          "orientation": { "type": "string" }
+        },
+        "required": ["available"]
+      }
+    },
+    {
+      "name": "probeAccount",
+      "description": "使用用户提供的 HTTPS 测试部署地址，把当前小微会话的微信登录 code 交给 P0 诊断接口，返回账户指纹与请求头名称用于比较。不获取 token 或日记。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "apiBase": {
+            "type": "string",
+            "description": "用户明确提供的 HTTPS 测试部署地址"
+          }
+        },
+        "required": ["apiBase"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "accountKey": { "type": "string" },
+          "observedHeaderNames": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        },
+        "required": ["accountKey", "observedHeaderNames"]
+      }
+    }
+  ]
+}

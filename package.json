@@ -1,34 +1,38 @@
 {
-  "name": "demo-project",
+  "name": "little-days",
   "version": "0.1.0",
   "private": true,
-  "description": "A small, high-constraint TypeScript project template for continuous AI-agent development.",
+  "description": "Little Days is a read-only diary for everyday moments recorded by your personal agent.",
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p src/shared && tsc -p src/miniprogram && tsc -p tsconfig.tests.json",
     "lint": "vp lint",
     "format": "vp fmt",
     "format:check": "vp fmt --check",
     "arch:check": "depcruise src --config .dependency-cruiser.mjs",
     "check:directives": "node scripts/check-ignore-directives.ts",
     "test": "vp test",
-    "build": "vp pack",
-    "start": "node dist/main.mjs",
+    "build": "node scripts/build.ts",
+    "build:makers": "node scripts/build.ts --makers",
     "test:coverage": "vp test --coverage",
     "test:mutation": "stryker run",
     "smoke": "node scripts/smoke.ts",
     "verify:guardrails": "node scripts/guardrails.ts",
-    "verify": "vp check && vp run arch:check && vp run check:directives && vp run test:coverage && vp pack && vp run smoke"
+    "test:db": "node scripts/verify-db.ts",
+    "verify": "vp check && vp run typecheck && vp run arch:check && vp run check:directives && vp run test:coverage && vp run build && vp run smoke && vp run test:db"
   },
   "dependencies": {
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
     "@stryker-mutator/core": "10.1.1",
     "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/node": "26.6.12",
     "@vitest/coverage-v8": "5.1.2",
     "dependency-cruiser": "18.9.1",
+    "miniprogram-api-typings": "5.3.2",
+    "postgres": "4.4.0",
     "typescript": "6.0.3",
     "vite-plus": "1.11.0",
     "vitest": "5.1.2"

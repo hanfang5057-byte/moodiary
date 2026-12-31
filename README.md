@@ -1,62 +1,68 @@
-# demo-project
+# 小满日记 · Little Days
 
-面向 AI Agent 持续开发和维护的小型 TypeScript 项目母版：单仓库、单 Package、少量文件与清晰模块边界，把最容易出错的规则交给编译器、Lint、依赖架构检查和自动化验证，不预建大型框架。
+小满日记让个人 Agent 代用户记录生活。用户对小微明确说出记录请求，工具登录后即可追加文字日记。用户打开小程序按日回看。隔离环境已跑通首次记录与阅读，真实小微对话和真机验收待完成。
 
-远程仓库：[hanfang5057-byte/demo-project](https://github.com/hanfang5057-byte/demo-project)。
+[项目仓库](https://github.com/hanfang5057-byte/moodiary) · 母版基线：[demo-project@v1.3.0](https://github.com/hanfang5057-byte/demo-project/tree/547554786a288c6d191aa85e16ca0857104d94d4)。
 
-## 文档与权威来源
+产品范围、Skyline 阅读体验、微信小微与服务端接口、数据交付及验收见 [开发文档](docs/development.md)。P0 的验证步骤、现有证据和阻塞项见 [P0 验证记录](docs/p0-verification.md)，P1 的交付物与平台事项见 [P1 验证记录](docs/p1-verification.md)，P2 的交付物、本地验证证据与真实环境阻塞见 [P2 验证记录](docs/p2-verification.md)。
 
-- [`DESIGN.md`](DESIGN.md)：设计初心与关键取舍的唯一权威，也是工程反思和母版优化的基准。
-- [`AGENTS.md`](AGENTS.md)：Agent 协作与验证约定。
-- [`engineering-retrospective` Skill](.agents/skills/engineering-retrospective/SKILL.md)：按需执行的工程反思流程。
-- 当前实现与工程约束以代码、Schema/类型、配置和测试为准；命令与质量阈值以 [`package.json`](package.json) 及对应配置文件为准。README 只负责介绍、使用指南与工程导航。
+## 本地开发
 
-## 快速开始
-
-需要 Node.js（版本见 [`.node-version`](.node-version)）和 Vite+ CLI（`vp`，安装方式见 [Vite+ 指南](https://viteplus.dev/guide)）。技术栈为 TypeScript、Zod、Vite+、dependency-cruiser 与 StrykerJS；具体版本由 `package.json`、锁文件和配置文件确定。
+使用 [Node.js 指定版本](.node-version) 和 [Vite+ CLI](https://viteplus.dev/guide)。
 
 ```bash
 vp install --frozen-lockfile
-vp run verify               # 日常质量门禁
-vp run verify:guardrails    # 工程约束的正向/反向探针
-vp run test:mutation        # 核心业务专项变异测试
+vp run verify
+vp run verify:guardrails
+vp run test:mutation
 ```
 
-其他常用入口：`vp test`（单次测试）、`vp check`（格式、Lint 与类型检查）、`vp run build` 与 `vp run start`（构建并启动示例 CLI）。完整脚本见 `package.json`。
+单独执行 `vp run build` 会清理并重建 `dist/`，不会执行迁移、上传或部署。今天页与 `append_entry` 工具需要构建期注入服务地址：
 
-## 模块开发
+```bash
+LITTLE_DAYS_API_BASE=https://moodiary.hakov.cn vp run build
+```
 
-以 [`src/modules/task/`](src/modules/task/) 为参考：
+构建时只注入 HTTPS 服务地址。未配置时，页面和工具会提示服务不可用。用微信开发者工具导入仓库根目录，当前配置为测试 AppID。修改源码后重新构建。不要在包内放置服务密钥或会话令牌。
 
-- 数据契约、品牌类型和业务不变量放在模块的 `schema.ts`，类型从 Zod Schema 推导。
-- 领域函数、状态转换和端口定义放在 `service.ts`，由模块的 `index.ts` 暴露公共接口。
-- 系统时钟、存储等外部能力在 `src/adapters/` 实现端口，并在 `src/main.ts` 组装；业务模块不直接访问外部 IO。
-- 不变量和状态转换只保留一份共享实现；运行时测试放在 `src/**/*.test.ts`，从需求和公共行为推导，覆盖正常、非法与边界路径；编译期约束用 `type-tests/` 中的类型测试表达。
-- 架构边界由 `.dependency-cruiser.mjs` 强制，编码规则由 `tsconfig.json`、`vite.config.ts` 和 Oxlint 配置强制；改动这些约束时同步运行 `vp run verify:guardrails`。
+## 目录与交付
 
-## 复用为新项目
+| 源码                   | 产物                             | 约定                                                                                                                  |
+| ---------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `src/miniprogram/`     | `dist/miniprogram/`              | 微信入口、页面和独立 Skill 分包。各 TypeScript 文件独立打包，静态资源按构建脚本中的清单复制。                         |
+| `src/cloud-functions/` | `dist/makers/cloud-functions/`   | 仅 `api/` 中的生产 TypeScript 文件作为路由入口。业务模块放在同级 `modules/`，外部适配器放在 `adapters/`，按入口打包。 |
+| `src/shared/`          | 随引用方打包                     | 两端共享的纯逻辑与契约，不访问平台 API。                                                                              |
+| `src/db/migrations/`   | `dist/makers/src/db/migrations/` | SQL 原样复制，单独交给迁移工具。                                                                                      |
 
-1. 复制母版并清理本地生成物（`node_modules/`、`.pnpm-store/`、`dist/`、`coverage/`、`.stryker-tmp/` 等）。
-2. 按新项目用途调整 `package.json` 与 README；保留 `packageManager`、精确依赖固定与 `pnpm-workspace.yaml` 的 overrides，调整依赖后重新安装并更新锁文件。`DESIGN.md` 保留母版工程设计初心，项目特殊设计另行记录。
-3. `AGENTS.md` 保留通用协作原则，按真实需求最小化扩展；`engineering-retrospective` Skill 保持可复用；产品需求及业务验收标准按项目实际需求建立。
-4. 在新项目 README 中保留一条母版基线记录（如 `母版基线：demo-project@<commit>`），使用复制时源仓库的 Commit SHA 或 tag，不另建版本管理系统。
-5. 先保留示例模块运行 `vp run verify`、`vp run verify:guardrails`、`vp run test:mutation` 作为基线；删除示例业务（如 task）时，同步替换相关适配器、入口、领域测试、类型测试和 `scripts/smoke.ts` 中的 CLI 验收用例，更新使用说明。通用 Guardrails 使用临时样例，无需跟随业务改名。
-6. 不复制 demo-project 的历史整改材料；历史过程和决策留在原仓库的 Git History、PR 或 Issue 中。
-7. 仅在真实需要时调整 `.dependency-cruiser.mjs`、`vite.config.ts` 与 `scripts/guardrails.ts`；新规则应同时验证合法代码通过与违规代码被拒绝。
+Makers 关联 GitHub 的 `main`，根目录为仓库根，构建命令 `npm run build:makers`，静态输出只选 `dist/makers/public`。EO Makers 的 GitHub App 需获准访问该仓库才能接收推送。Makers 在构建前识别根目录 `cloud-functions/`，因此 Git 只跟踪该目录的空标记 `.little-days-generated`。构建时会清空此目录并写入云函数，不生成小程序。不要把整个 `dist/` 作为静态站点发布。云函数、迁移和小程序分别交付。当前冒烟验证在本地执行生成的入口，不能代替微信真机或 Makers 平台验收。
 
-## 能力边界
+## P0 技术验证件（默认不注册）
 
-- **静态分析不是安全沙箱**：类型、Lint 与依赖规则提高 Agent 误写成本，但不能阻止通过反射、动态拼接等刻意绕过；边界输入仍由 Zod 等在运行时校验。
-- **验证有明确范围**：覆盖率、变异测试与 Guardrails 只证明被纳入范围的行为，具体范围以相应配置与脚本为准，不能替代需求审查和独立复核。
-- **存储与运行环境**：`MemoryTaskStore` 是单进程内存示例，不持久化、不提供并发事务；生产项目应通过端口注入持久化实现。`vp pack` 输出 Node ESM 示例应用，不生成 npm 库发布声明或跨平台二进制。
-- **维护与远程门槛**：拥有仓库写权限的管理员仍可修改规则、测试或阈值；母版不交付独立可信的远程门禁，也不要求单人仓库启用无法满足的必需人工审批。
+- `pages/index/index`：P0 Skyline 长文样张，200 条记录、四档动态字号/行距、可切换横线、媒体独占块。默认入口已切到今天页。
+- `pages/diag/index`：读取微信/基础库版本，调用账户映射与事务诊断接口。
+- `skills/validation`：独立分包中的小微探针，提供 `probeRuntime`、`probeImage`、`probeAccount`，不读写日记。
+- `api/p0/identity`：用微信登录 code 计算测试账户指纹，仅返回指纹和请求头名称。
+- `api/p0/transaction`：通过 Makers Data API 调用 SQL 函数，验证提交、强制失败不改变已提交记录、回滚后的计数和清理。
 
-## CI 与可选的远程治理
+两个云端诊断路由都要求测试环境变量 `P0_DIAGNOSTICS=true`，否则返回 404。迁移在 `src/db/migrations/0001_p0_tx_probe.sql`。这些接口不是生产契约，也不接受日记写入。
 
-仓库内的 CI 定义在 [`.github/workflows/`](.github/workflows/)：`ci.yml` 在 push/PR 时运行质量门禁，`audit.yml` 运行依赖审计；触发条件与命令以 workflow 文件为准。
+## P1 基础设施与契约
 
-远程身份与审批治理（GitHub App/Bot 身份、CODEOWNERS、分支规则集、必需审批等）需要部署方按真实团队自行接入。它们不属于母版的默认交付或已生效保证；不要将演示仓库的单人所有者写成所有新项目的默认审批人。
+- 共享契约：`src/shared/contracts/` 定义会话、账户、追加、日历、按日读取、变化与搜索的 Zod Schema；`src/shared/errors.ts` 维护错误码、HTTP 状态与重试策略；`src/shared/datetime.ts` 维护日期、时间、版本与阅读/搜索排序规则；`src/shared/fixtures/p1.json` 是三端共用的成功与失败样例。
+- 云端接口：`/api/v1/session`、`GET /api/v1/account`、`/api/v1/entries/append`、`/api/v1/days/month`、`/api/v1/days/read`、`/api/v1/days/changes`、`/api/v1/search`。入口只做装配、鉴权、校验与响应映射；业务规则位于 `src/cloud-functions/modules/`，数据库与微信适配器位于 `src/cloud-functions/adapters/`。
+- 按文件名顺序执行 `src/db/migrations/`。0004 同时支持空库初始化后的安装和旧库升级。首次升级使旧会话失效，保留账户、日记与回执。重复部署保留新会话。发布前在隔离库验证迁移与配套云函数。
+- 服务端配置 `WECHAT_APP_ID`、`WECHAT_APP_SECRET`、`MY_PG_URL`、`MY_PG_SECRET_KEY` 和 `P1_CURSOR_SECRET`，不提交到 Git。
+- 读端基础：`src/miniprogram/theme.ts` 提供视觉变量与四档字号，`src/miniprogram/layout.ts` 计算状态栏、胶囊避让、底部安全区和内容高度，`src/miniprogram/components/page-shell/` 是 Skyline 导航外壳，已用于技术诊断页；`src/miniprogram/api-client.ts` 用共享 Schema 解析 P1 响应与错误。
+- Skill 契约：`src/miniprogram/skills/journal/contract.ts` 使用共享 Schema 校验追加请求并映射服务端失败；P2 已在该目录注册 `append_entry`，见下节。
 
-## 工程反思
+两端分别登录，服务端从会话确定账户，不信任请求中自报的身份。入口分工只约束官方客户端。有效用户令牌可调用本账户的接口，应当妥善保护。
 
-在重要功能/版本完成、反复返工、错误代码通过门禁、规则误报或工程维护成本上升后，可按需调用 [`$engineering-retrospective`](.agents/skills/engineering-retrospective/SKILL.md)。它按问题范围选择完整或专项反思，以 [`DESIGN.md`](DESIGN.md) 为设计初心基准，默认只读分析并输出证据驱动的报告与提案，不修改代码、文档或门禁，不进入 `verify`/CI，也不用于普通开发任务。
+## P2 今天与文字日记
+
+- `pages/today/index` 是默认入口：通过 `session` 取得用户会话后读取 `GET account` 与 `days/read`，按账户日渲染条目并用同一阅读器向前/向后续载；`scroll-view` 仅保留一个纵向滚动容器，`entryId` 为稳定键。首次加载为骨架，空日、失败重试互斥；切日或重新进入时按本机保存的 `entryId + 视口偏移` 恢复位置，续载时保留锚点。
+- 阅读期间能在前台核对账户与当日变化：`days/changes` 返回新增数量时显示「N 条新记录」并保持原位，点击后用新快照把第一条新增作为目标，不把内容直接拼到旧窗口末尾。页面隐藏后停止轮询，跨日时重新读取账户当天。
+- `skills/journal` 只向模型提供 `append_entry`，成功回执包含归属日、条目标识和可选阅读路径，不返回历史内容。未知时间保持为空。提交结果不明确时不声称成功。
+
+- [测试环境端到端结果](docs/p2-e2e.md) · [模拟器截图](docs/p2-session-e2e.jpg) · [真机待验项](docs/p2-verification.md)
+
+协作约定见 [AGENTS.md](AGENTS.md)，母版设计取舍见 [DESIGN.md](DESIGN.md)。验证命令见 [package.json](package.json)，重要版本后可按需使用 [工程反思技能](.agents/skills/engineering-retrospective/SKILL.md)。
