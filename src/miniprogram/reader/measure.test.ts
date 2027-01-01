@@ -9,9 +9,10 @@ vi.stubGlobal('wx', {
     if (createThrows) {
       throw new Error('query:fail');
     }
+    const selectors = ['.reader', '.page-top'];
     const query = {
       select(selector: string) {
-        expect(selector).toBe('.reader');
+        expect(selector).toBe(selectors.shift());
         return {
           fields() {
             return query;
@@ -89,7 +90,7 @@ it('补齐短页，满页、长页和未挂载的页尾只保留底边', () => {
     [null, 24],
   ] as const) {
     execResult = [{ top: 100 }, end];
-    fitPaperEnd(page);
+    fitPaperEnd(page, () => true);
     expect(data.paperEnd).toBe(expected);
   }
   query.exec = (callback) => {
@@ -97,10 +98,10 @@ it('补齐短页，满页、长页和未挂载的页尾只保留底边', () => {
     callback([{ top: 108 }, { top: 527 }]);
   };
   data.paperEnd = 374;
-  fitPaperEnd(page);
+  fitPaperEnd(page, () => true);
   expect(data.paperEnd).toBe(374);
-  fitPaperEnd(page);
-  fitPaperEnd(page);
+  fitPaperEnd(page, () => true);
+  fitPaperEnd(page, () => true);
   expect(data.paperEnd).toBe(24);
 });
 
@@ -108,4 +109,38 @@ it('Skyline 只返回视口矩形时使用滚动事件偏移', async () => {
   execResult = [{ top: 91, bottom: 810 }, [{ id: 'entry-hit', top: 120, bottom: 199 }]];
   const measured = await measureReader(430);
   expect(scrollTopForTarget(measured, { entryId: 'hit', offset: 0 })).toBe(459);
+});
+
+it('原生跳转后以同帧页头计算真实偏移，忽略延迟或被边界截断的指令', async () => {
+  execResult = [
+    { top: 100, bottom: 819 },
+    [{ id: 'entry-hit', top: 150, bottom: 230 }],
+    { top: -383 },
+  ];
+  for (const delayed of [300, 800]) {
+    const frame = await measureReader(delayed);
+    expect(frame.scrollTop).toBe(500);
+    expect(scrollTopForTarget(frame, { entryId: 'hit', offset: 24 })).toBe(526);
+  }
+});
+
+it('页尾测量晚于页面卸载时不回写，失效页面也不再发起测量', () => {
+  let active = true;
+  const query = {
+    select: vi.fn<(selector: string) => typeof fields>(() => fields),
+    exec(callback: (result: unknown) => void) {
+      active = false;
+      callback([{ top: 108 }, { top: 300 }]);
+    },
+  };
+  const fields = { fields: vi.fn<() => void>() };
+  const page = {
+    data: { paperEnd: 24, readerHeight: 664, entryViews: [1] },
+    createSelectorQuery: () => query,
+    setData: vi.fn<(patch: { paperEnd: number }) => void>(),
+  };
+  fitPaperEnd(page, () => active);
+  fitPaperEnd(page, () => active);
+  expect(query.select).toHaveBeenCalledTimes(2);
+  expect(page.setData).not.toHaveBeenCalled();
 });

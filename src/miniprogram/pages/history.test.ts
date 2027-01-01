@@ -690,11 +690,13 @@ it('keeps the reading anchor after prepend with virtualized measurements', async
   expect(client(0).readDay).toHaveBeenLastCalledWith({ day, cursor: 'b' });
   expect(p.data.view.entries.map((item) => item.entryId)).toStrictEqual(['older', '1-id']);
   expect(p.data.target).toBe('entry-1-id');
+  expect(p.data).toMatchObject({ targetOffset: 20 });
   expect(p.data.scrollTop).toBe(428);
   expect(p.data.busy).toBe(false);
   expect(measurements).toHaveLength(0);
   expect(nextTickCalls).toBeGreaterThanOrEqual(2);
   await p.onReaderScroll();
+  expect(p.data).toMatchObject({ targetOffset: 20 });
   expect(p.data.scrollTop).toBe(428);
 });
 
@@ -751,6 +753,7 @@ it('keeps an anchor pending when the node is still absent and restores it on scr
     ],
   ]);
   await p.onReaderScroll();
+  expect(p.data).toMatchObject({ targetOffset: 20 });
   expect(p.data.scrollTop).toBe(428);
 });
 
@@ -1647,4 +1650,26 @@ it('切换账号后旧搜索测量不能覆盖新会话位置', async () => {
   late.resolve({ ...viewport, entries: [{ id: '1-id', top: 680, bottom: 760 }] });
   await pending;
   expect(p.data.scrollTop).toBe(0);
+});
+
+it('详情前插恢复忽略连续滚动中迟到的旧帧', async () => {
+  const p = await openDetail();
+  vi.stubGlobal('wx', { nextTick: (done: () => void) => done() });
+  const frame = {
+    viewportTop: 100,
+    viewportBottom: 819,
+    entries: [{ id: '1-id', top: 150, bottom: 220 }],
+  };
+  const late = deferred<measurement.ReaderMeasurement>();
+  vi.spyOn(measurement, 'measureReader')
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValue({ ...frame, scrollTop: 500 });
+  await p.onReaderScroll({ detail: { scrollTop: 300 } });
+  const restore = p.align({ entryId: '1-id', offset: 24 }, () => true);
+  await flush();
+  await p.onReaderScroll({ detail: { scrollTop: 500 } });
+  late.resolve({ ...frame, scrollTop: 300 });
+  await restore;
+  expect(p.data.scrollTop).toBe(526);
+  expect(500 + 50 - p.data.scrollTop).toBe(24);
 });

@@ -80,6 +80,7 @@ let pendingTarget: ScrollTarget | null = null;
 let correctingScroll = false;
 let readingEpoch = 0;
 let currentScrollTop = 0;
+let scrollRevision = 0;
 let pageEpoch = 0;
 let sessionEpoch = 0;
 let preferenceEpoch = 0;
@@ -206,7 +207,7 @@ function renderView(owner: PageOwner, state: TodayState): boolean {
   }
   page.setData(patch, () => {
     if (!isCurrentOwner(owner)) return;
-    fitPaperEnd(page);
+    fitPaperEnd(page, () => isCurrentOwner(owner));
     setupMediaObserver(owner);
   });
   if (state.authExpired) {
@@ -239,9 +240,12 @@ async function scrollToTarget(owner: PageOwner, target: ScrollTarget): Promise<v
         resolve();
         return;
       }
-      page.setData({ scrollIntoView: 'entry-' + target.entryId }, () => {
-        resolve();
-      });
+      page.setData(
+        { scrollIntoView: 'entry-' + target.entryId, targetOffset: -target.offset },
+        () => {
+          resolve();
+        },
+      );
     });
   });
   await nextTick();
@@ -255,6 +259,8 @@ async function correctScroll(owner: PageOwner): Promise<void> {
   correctingScroll = true;
   try {
     while (target !== null) {
+      const revision = scrollRevision;
+      const rows = owner.page.data.entryViews;
       let measurement: ReaderMeasurement;
       try {
         measurement = await measureReader(currentScrollTop);
@@ -268,14 +274,17 @@ async function correctScroll(owner: PageOwner): Promise<void> {
         return;
       }
       if (!isCurrentOwner(owner)) return;
-      if (pendingTarget !== target) {
+      if (
+        pendingTarget !== target ||
+        revision !== scrollRevision ||
+        rows !== owner.page.data.entryViews
+      ) {
         target = pendingTarget;
         continue;
       }
       const nextScrollTop = scrollTopForTarget(measurement, target);
       if (nextScrollTop === null) return;
       pendingTarget = null;
-      currentScrollTop = nextScrollTop;
       owner.page.setData({ scrollTop: nextScrollTop });
       target = pendingTarget;
     }
@@ -536,6 +545,7 @@ Page({
     paperEnd: 24,
     scrollTop: 0,
     scrollIntoView: '',
+    targetOffset: 0,
     entryViews: [],
   },
   async onLoad() {
@@ -636,6 +646,7 @@ Page({
   async onReaderScroll(event: { readonly detail: { readonly scrollTop: number } }) {
     const owner = activeOwnerFor(this);
     if (owner === null) return;
+    scrollRevision++;
     currentScrollTop = event.detail.scrollTop;
     const pastHeader = currentScrollTop >= DAY_HEADER_HEIGHT;
     if (pastHeader !== scrolledPastHeader) {

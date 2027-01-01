@@ -10,6 +10,7 @@
       show-scrollbar="{{false}}"
       style="height: {{scrollHeight}}px;"
       scroll-top="{{scrollTop}}"
+      scroll-into-view-offset="{{targetOffset}}"
       scroll-into-view="{{scrollIntoView}}"
       lower-threshold="200"
       upper-threshold="120"

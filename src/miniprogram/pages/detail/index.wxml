@@ -1,6 +1,6 @@
 <import src="../../reader/paper.wxml"/>
 <page-shell title="日记详情" showBack="{{true}}" backUrl="/pages/today/index">
-<scroll-view scroll-y type="list" enhanced bounces="{{false}}" show-scrollbar="{{false}}" class="reader" style="height:{{height}}px" scroll-top="{{scrollTop}}" scroll-into-view="{{target}}" bindscroll="onReaderScroll" bindscrolltolower="newer" bindscrolltoupper="older">
+<scroll-view scroll-y type="list" enhanced bounces="{{false}}" show-scrollbar="{{false}}" class="reader" style="height:{{height}}px" scroll-top="{{scrollTop}}" scroll-into-view-offset="{{targetOffset}}" scroll-into-view="{{target}}" bindscroll="onReaderScroll" bindscrolltolower="newer" bindscrolltoupper="older">
 <view class="page-top">
 <template is="header" data="{{label,today:false}}"/></view>
 <view wx:if="{{view.before}}" class="sheet-row link" bindtap="older">加载更早记录</view>
