@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import {
   cpSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -34,7 +35,17 @@ const COPY_FILES = [
 ];
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 
-type Tool = 'tsc' | 'lint' | 'arch' | 'directives' | 'test' | 'verify' | 'fmt';
+type Tool =
+  | 'tsc'
+  | 'lint'
+  | 'arch'
+  | 'directives'
+  | 'test'
+  | 'verify'
+  | 'build'
+  | 'check'
+  | 'coverage'
+  | 'fmt';
 
 interface Step {
   readonly tool: Tool;
@@ -130,6 +141,8 @@ const RunPlanSchema = z.object({
     }),
   ),
 });
+
+type TaskGraph = z.infer<typeof TaskGraphSchema>;
 
 const crossModuleFiles = {
   'src/cloud-functions/modules/guardrail-other/internal.ts':
@@ -230,6 +243,12 @@ const probes: readonly Probe[] = [
     category: 'gate',
     steps: [],
     validate: checkVerifyPlan,
+  },
+  {
+    id: 'gate-scheduler',
+    category: 'gate',
+    steps: [],
+    validate: checkVerifyScheduler,
   },
   {
     id: 'async-floating-promise',
@@ -608,7 +627,7 @@ const probes: readonly Probe[] = [
     },
     steps: [
       ok('fmt'),
-      bad('verify', [], ['src/cloud-functions/modules/guardrail/index.ts', 'per-file threshold']),
+      bad('coverage', [], ['src/cloud-functions/modules/guardrail/index.ts', 'per-file threshold']),
     ],
   },
   {
@@ -622,7 +641,7 @@ const probes: readonly Probe[] = [
     steps: [
       ok('fmt'),
       bad(
-        'verify',
+        'directives',
         [],
         ['src/ignored.test.mts', 'scripts/ignored.test.ts', 'use src/**/*.test.ts'],
       ),
@@ -641,10 +660,7 @@ const probes: readonly Probe[] = [
         '',
       ].join('\n'),
     },
-    steps: [
-      ok('fmt'),
-      bad('verify', [], ['guardrail injected failing test', 'expected 1 to be 2']),
-    ],
+    steps: [ok('fmt'), bad('test', [], ['guardrail injected failing test', 'expected 1 to be 2'])],
   },
   {
     id: 'gate-invalid-type',
@@ -652,13 +668,13 @@ const probes: readonly Probe[] = [
     files: {
       'src/guardrail-gate-type.ts': "export const guardrailGateInvalidType: number = 'invalid';\n",
     },
-    steps: [ok('fmt'), bad('verify', [], ['TS2322'])],
+    steps: [ok('fmt'), bad('check', [], ['TS2322'])],
   },
   {
     id: 'gate-illegal-architecture',
     category: 'gate',
     files: crossModuleFiles,
-    steps: [ok('fmt'), bad('verify', [], ['cross-module-public-entry-only'])],
+    steps: [ok('fmt'), bad('arch', [], ['cross-module-public-entry-only'])],
   },
   {
     id: 'gate-build-failure',
@@ -666,17 +682,7 @@ const probes: readonly Probe[] = [
     files: {
       'src/miniprogram/pages/today/index.wxss': "@import './index.wxss';\n",
     },
-    steps: [
-      bad(
-        'verify',
-        [],
-        ['Circular WXSS import'],
-        [
-          'Built mini program, cloud function and migrations verified.',
-          'Migration replay, access controls, operation recovery, media lifecycle and receipt counts passed',
-        ],
-      ),
-    ],
+    steps: [bad('build', [], ['Circular WXSS import'])],
   },
 ];
 
@@ -720,6 +726,12 @@ function commandFor(
       return [VP, ['test', ...args]];
     case 'verify':
       return [VP, ['run', 'verify']];
+    case 'build':
+      return [process.execPath, [path.join(workspace, 'scripts/build.ts')]];
+    case 'check':
+      return [VP, ['check']];
+    case 'coverage':
+      return [VP, ['test', '--coverage']];
     case 'fmt':
       return [VP, ['fmt']];
   }
@@ -772,13 +784,16 @@ function assertSameStrings(
   );
 }
 
-async function checkVerifyPlan(workspace: string): Promise<void> {
+async function readTaskGraph(workspace: string): Promise<TaskGraph> {
   const graphResult = await runCommand(VP, ['run', '--json'], workspace);
   if (graphResult.status !== 0) {
     throw new Error(`verify task graph failed: ${graphResult.stderr || graphResult.stdout}`);
   }
   const graphValue: unknown = JSON.parse(graphResult.stdout);
-  const graph = TaskGraphSchema.parse(graphValue);
+  return TaskGraphSchema.parse(graphValue);
+}
+
+function validateTaskGraph(graph: TaskGraph): void {
   for (const [id, expected] of Object.entries(EXPECTED_VERIFY_TASKS)) {
     const actual = graph.tasks[id];
     if (actual === undefined) {
@@ -796,6 +811,11 @@ async function checkVerifyPlan(workspace: string): Promise<void> {
     }
     assertSameStrings(`verify task "${id}" dependsOn`, actual.dependsOn ?? [], expected.dependsOn);
   }
+}
+
+async function checkVerifyPlan(workspace: string): Promise<void> {
+  const graph = await readTaskGraph(workspace);
+  validateTaskGraph(graph);
 
   const planResult = await runCommand(VP, ['run', '--dry-run', '--json', 'verify'], workspace);
   if (planResult.status !== 0) {
@@ -816,6 +836,109 @@ async function checkVerifyPlan(workspace: string): Promise<void> {
     );
     if (actual.steps.length === 0) {
       throw new Error(`verify run plan task "${id}" has no executable steps`);
+    }
+  }
+}
+
+interface SchedulerTask {
+  readonly dependsOn: readonly string[];
+}
+
+function writeSchedulerConfig(
+  workspace: string,
+  tasks: Readonly<Record<string, SchedulerTask>>,
+  commands: Readonly<Record<string, string>>,
+): void {
+  const entries = Object.entries(tasks).map(([id, task]) => {
+    const command = commands[id];
+    if (command === undefined) {
+      throw new Error(`scheduler probe missing command for "${id}"`);
+    }
+    return `      ${JSON.stringify(id)}: { command: ${JSON.stringify(command)}, dependsOn: ${JSON.stringify(task.dependsOn)}, cache: false },`;
+  });
+  const content = [
+    "import { defineConfig } from 'vite-plus';",
+    '',
+    'export default defineConfig({',
+    '  run: {',
+    '    tasks: {',
+    ...entries,
+    '    },',
+    '  },',
+    '});',
+    '',
+  ].join('\n');
+  writeFileSync(path.join(workspace, 'vite.config.ts'), content, 'utf8');
+}
+
+function readShutdownOutput(result: { stdout: string; stderr: string }): string {
+  return `${result.stdout}\n${result.stderr}`.replace(ANSI, '').trim().slice(-7000);
+}
+
+async function checkVerifyScheduler(workspace: string): Promise<void> {
+  const graph = await readTaskGraph(workspace);
+  validateTaskGraph(graph);
+  const taskIds = Object.keys(EXPECTED_VERIFY_TASKS);
+  const tasks: Record<string, SchedulerTask> = {};
+  for (const id of taskIds) {
+    const actual = graph.tasks[id];
+    if (actual === undefined) {
+      throw new Error(`verify task graph missing "${id}"`);
+    }
+    tasks[id] = { dependsOn: actual.dependsOn ?? [] };
+  }
+
+  const passCommand = 'node -e "process.exit(0)"';
+  const failCommand = 'node -e "process.exit(1)"';
+  const markerFiles = ['smoke-ran', 'db-ran'];
+  const clearMarkers = (): void => {
+    for (const marker of markerFiles) {
+      rmSync(path.join(workspace, marker), { force: true });
+    }
+  };
+  const runVerify = async (overrides: Readonly<Record<string, string>>) => {
+    const commands: Record<string, string> = {};
+    for (const id of taskIds) commands[id] = passCommand;
+    for (const [id, command] of Object.entries(overrides)) commands[id] = command;
+    writeSchedulerConfig(workspace, tasks, commands);
+    return await runCommand(VP, ['run', 'verify'], workspace);
+  };
+
+  const positive = await runVerify({});
+  if (positive.status !== 0) {
+    throw new Error(`scheduler positive control failed\n${readShutdownOutput(positive)}`);
+  }
+
+  const markerOverrides = {
+    smoke: `node -e "require('node:fs').writeFileSync('smoke-ran','x')"`,
+    'test:db': `node -e "require('node:fs').writeFileSync('db-ran','x')"`,
+  };
+  clearMarkers();
+  const markerRun = await runVerify(markerOverrides);
+  if (markerRun.status !== 0) {
+    throw new Error(`scheduler marker control failed\n${readShutdownOutput(markerRun)}`);
+  }
+  for (const marker of markerFiles) {
+    if (!existsSync(path.join(workspace, marker))) {
+      throw new Error(`scheduler positive control did not run "${marker}"`);
+    }
+  }
+
+  clearMarkers();
+  const buildFailure = await runVerify({ ...markerOverrides, build: failCommand });
+  if (buildFailure.status === 0) {
+    throw new Error('verify succeeded when build failed');
+  }
+  for (const marker of markerFiles) {
+    if (existsSync(path.join(workspace, marker))) {
+      throw new Error(`build failure still ran "${marker}"`);
+    }
+  }
+
+  for (const id of taskIds) {
+    const result = await runVerify({ [id]: failCommand });
+    if (result.status === 0) {
+      throw new Error(`verify succeeded when task "${id}" failed`);
     }
   }
 }
