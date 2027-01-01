@@ -1,3 +1,4 @@
+import type { MediaObserverScope } from './media.js';
 import '../zod-config.js';
 import { createApiClient, type ApiClient, type ApiResult } from '../api-client.js';
 import { authFailure, openSession } from '../auth.js';
@@ -84,10 +85,11 @@ export function highlight(text: string, query: string) {
 export function registerPage<Data extends object, Methods extends object>(
   options: { data: Data } & Methods &
     ThisType<
-      Methods & {
-        data: Data;
-        setData(patch: Record<string, unknown>, callback?: () => void): void;
-      }
+      Methods &
+        MediaObserverScope & {
+          data: Data;
+          setData(patch: Record<string, unknown>, callback?: () => void): void;
+        }
     >,
 ) {
   Page(options);

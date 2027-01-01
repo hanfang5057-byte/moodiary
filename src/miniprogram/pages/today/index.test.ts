@@ -1069,12 +1069,17 @@ it('handles media previews, audio controls and nearby-entry loading', async () =
       }),
     });
   };
-  const context = makeContext();
+  const createObserver = vi.fn<typeof fakeWx.createIntersectionObserver>(() =>
+    fakeWx.createIntersectionObserver(),
+  );
+  const context = { ...makeContext(), createIntersectionObserver: createObserver };
   activeContext = context;
   const loading = page.onLoad.call(context);
   await page.onShow.call(context);
   await loading;
   expect(context.data.view.phase).toBe('ready');
+  expect(createObserver).toHaveBeenCalledWith({ observeAll: true });
+  expect(createObserver.mock.contexts[0]).toBe(context);
   if (observerCallback === null) {
     throw new Error('media observer was not registered');
   }
@@ -1778,6 +1783,44 @@ it('restores media api and uses the renewed session after blocked recovery', asy
     expect(previews).toMatchObject([
       { sources: [{ url: '/tmp/video', type: 'video' }], current: 0 },
     ]);
+
+    const render = vi.spyOn(c, 'setData');
+    c.data.scrollTop = 245;
+    for (const [entryId, mediaId] of [
+      ['img-entry', image.id],
+      ['vid-entry', video.id],
+      ['doc-entry', file.id],
+    ] as const) {
+      await page.onMediaOpen.call(c, { currentTarget: { dataset: { entryId, mediaId } } });
+      await page.onHide.call(c);
+      clearReaderSession();
+      requests = [];
+      sessionReply = (options) =>
+        options.success({ statusCode: 200, data: { ...t2, token: 'renewed-' + entryId } });
+      changesReply = (options) =>
+        options.success({
+          statusCode: 200,
+          data: { addedCount: 1, firstAddedId: 'e4', version: 'v_9' },
+        });
+      await page.onShow.call(c);
+      expect(requests.map((r) => new URL(r.url).pathname)).toStrictEqual([
+        '/api/v1/session',
+        '/api/v1/days/changes',
+      ]);
+      expect(c.data.view).toMatchObject({ phase: 'ready', pendingCount: 1 });
+      expect(
+        render.mock.calls.some(
+          ([patch]) => patch.entryViews !== undefined || patch.view?.phase === 'loading',
+        ),
+      ).toBe(false);
+      expect(c.data.scrollTop).toBe(245);
+    }
+    expect(previews).toHaveLength(3);
+    expect(opened).toHaveLength(2);
+    expect(downloads).toHaveLength(4);
+    await page.onRefreshNew.call(c);
+    expect(requests.at(-1)?.url).toContain('/api/v1/days/read');
+    expect(c.data.view.pendingCount).toBe(0);
   } finally {
     vi.stubGlobal('wx', fakeWx);
     activeContext = null;
@@ -2112,7 +2155,7 @@ it('applies stored preferences after background re-entry while keeping the saved
   expect(c.data.textStyle).toBe(readerTextStyle({ font: 'large', showLines: false }));
   expect(c.data.view.phase).toBe('ready');
   expect(c.data.scrollIntoView).toBe('entry-e2');
-  expect(anchored).toStrictEqual(['e2', 'e2']);
+  expect(anchored).toStrictEqual(['e2']);
 });
 
 it('does not capture the old account anchor when the shared session switches accounts', async () => {
@@ -2155,7 +2198,7 @@ it('does not capture the old account anchor when the shared session switches acc
   deferNextQuery = false;
 });
 
-it('ignores a stale bootstrap preference measurement after another account takes over', async () => {
+it('ignores a stale foreground preference measurement after another account takes over', async () => {
   if (!page) throw new Error('missing page');
   sessionReply = (options) => options.success({ statusCode: 200, data: sessionResponse });
   const first = makeContext();
@@ -2654,7 +2697,7 @@ it('does not scroll after an older-entry request stops owning the page', async (
   expect(second.data.scrollIntoView).not.toBe('entry-e2');
 });
 
-it('does not assign a bootstrap controller after a preference read lets another page take over', async () => {
+it('keeps the new controller after a preference read lets another page take over', async () => {
   if (!page) throw new Error('missing page');
   const registered = page;
   const first = makeContext();

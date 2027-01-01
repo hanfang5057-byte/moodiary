@@ -183,6 +183,13 @@ for (const reader of ['today', 'detail']) {
   assert.match(scroll, /\benhanced\b/, reader);
   assert.match(scroll, /\bbounces="\{\{false\}\}"/, reader);
 }
+// Sibling text nodes can occupy separate rows on Skyline devices.
+assert.match(
+  readFileSync(join(root, 'reader/paper.wxml'), 'utf8'),
+  /<text\b[^>]*>\s*<text\b[^>]*wx:for="{{item\.parts}}"[^>]*>{{part\.value}}<\/text>\s*<\/text>/,
+  'Search matches must share an inline text parent with surrounding text',
+);
+
 const todayTemplate = readFileSync(join(root, 'pages/today/index.wxml'), 'utf8');
 assert.match(
   todayTemplate,

@@ -639,11 +639,25 @@ export const NOOP_MEDIA_OBSERVER: MediaVisibilityObserver = {
   disconnect() {},
 };
 
-export function observeNearbyMedia(onVisible: (entryId: string) => void): MediaVisibilityObserver {
-  if (typeof wx === 'undefined' || typeof wx.createIntersectionObserver !== 'function') {
+export interface MediaObserverScope {
+  createIntersectionObserver?(options: {
+    observeAll: boolean;
+  }): WechatMiniprogram.IntersectionObserver;
+}
+
+export function observeNearbyMedia(
+  onVisible: (entryId: string) => void,
+  page?: MediaObserverScope,
+): MediaVisibilityObserver {
+  const scope = page?.createIntersectionObserver
+    ? page
+    : typeof wx === 'undefined'
+      ? undefined
+      : wx;
+  if (typeof scope?.createIntersectionObserver !== 'function') {
     return NOOP_MEDIA_OBSERVER;
   }
-  const observer = wx.createIntersectionObserver({ observeAll: true });
+  const observer = scope.createIntersectionObserver({ observeAll: true });
   observer.relativeToViewport({ top: 200, bottom: 200 });
   observer.observe('.entry', (result) => {
     if (typeof result.intersectionRatio === 'number' && result.intersectionRatio <= 0) return;
@@ -662,10 +676,11 @@ export function observeNearbyMedia(onVisible: (entryId: string) => void): MediaV
 export function observeEntryMedia(
   getEntries: () => readonly EntryMediaView[],
   controller: Pick<MediaController, 'ensureVisible'>,
+  page?: MediaObserverScope,
 ): MediaVisibilityObserver {
   return observeNearbyMedia((entryId) => {
     const entry = getEntries().find((item) => item.entryId === entryId);
     if (entry === undefined) return;
     controller.ensureVisible([...entry.images, ...entry.others]);
-  });
+  }, page);
 }

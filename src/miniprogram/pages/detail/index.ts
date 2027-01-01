@@ -210,7 +210,7 @@ export const page = registerPage({
   bindMediaObserver() {
     const state = stateOf(this);
     state.mediaObserver.disconnect();
-    state.mediaObserver = observeEntryMedia(() => this.data.entryViews, state.media);
+    state.mediaObserver = observeEntryMedia(() => this.data.entryViews, state.media, this);
   },
   onRetry() {
     const state = stateOf(this);

@@ -36,6 +36,7 @@ import {
   toEntryMediaView,
   type EntryMediaView,
   type MediaVisibilityObserver,
+  type MediaObserverScope,
 } from '../../reader/media.js';
 import {
   DEFAULT_READER_PREFERENCES,
@@ -62,7 +63,7 @@ interface TodayPageData {
   entryViews: EntryMediaView[];
 }
 
-interface TodayPageInstance {
+interface TodayPageInstance extends MediaObserverScope {
   data: TodayPageData;
   setData(patch: Record<string, unknown>, callback?: () => void): void;
 }
@@ -85,7 +86,6 @@ let pageEpoch = 0;
 let sessionEpoch = 0;
 let preferenceEpoch = 0;
 let activePage: TodayPageInstance | null = null;
-let readerAccountKey = '';
 let mediaWidth = 324;
 let mediaObserver: MediaVisibilityObserver | null = null;
 const mediaController = new MediaController({
@@ -110,12 +110,16 @@ function rememberActivePage(page: TodayPageInstance): void {
 function setupMediaObserver(owner: PageOwner): void {
   mediaObserver?.disconnect();
   if (owner.page.data.view.phase !== 'ready') return;
-  mediaObserver = observeEntryMedia(() => owner.page.data.entryViews, {
-    ensureVisible(mediaList) {
-      if (!isCurrentOwner(owner)) return;
-      mediaController.ensureVisible(mediaList);
+  mediaObserver = observeEntryMedia(
+    () => owner.page.data.entryViews,
+    {
+      ensureVisible(mediaList) {
+        if (!isCurrentOwner(owner)) return;
+        mediaController.ensureVisible(mediaList);
+      },
     },
-  });
+    owner.page,
+  );
 }
 
 interface ControllerRequest {
@@ -199,8 +203,12 @@ function renderView(owner: PageOwner, state: TodayState): boolean {
     navTitle: title,
     dayHeading: state.day === '' ? '' : formatDayHeading(state.day),
     label: state.day === '' ? page.data.label : dateLabel(state.day),
-    entryViews: state.entries.map((entry) => toEntryMediaView(entry, mediaController, mediaWidth)),
   };
+  if (state.entries !== page.data.view.entries) {
+    patch.entryViews = state.entries.map((entry) =>
+      toEntryMediaView(entry, mediaController, mediaWidth),
+    );
+  }
   if (dayChanged) {
     patch.scrollTop = 0;
     pendingTarget = null;
@@ -341,7 +349,6 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
   };
   if (SERVICE_API_BASE === null) {
     renderView(owner, blockedState('尚未配置服务地址，暂时无法读取日记。'));
-    readerAccountKey = '';
     initialized = true;
     return;
   }
@@ -353,15 +360,10 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
   if (!isCurrentOwner(owner)) return;
   if (!opened.ok) {
     renderView(owner, blockedState(failureMessage(opened.error)));
-    readerAccountKey = '';
     initialized = true;
     return;
   }
   const openedSession = opened.value;
-  if (readerAccountKey === openedSession.accountKey && page.data.view.phase === 'ready') {
-    if (!(await applyStoredPreferences(page, openedSession.accountKey, owner))) return;
-    if (!isCurrentOwner(owner)) return;
-  }
   const source = new TodayController({
     api,
     positions: wxPositionStore,
@@ -371,7 +373,6 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
   const loading = source.start(openedSession, beijingDay());
   renderView(currentOwner, source.getState());
   mediaController.setApi(api);
-  readerAccountKey = openedSession.accountKey;
   applyStoredStyle(page, openedSession.accountKey);
   const state = await loading;
   if (!(await applyView(currentOwner, state))) return;
@@ -395,7 +396,6 @@ async function restartWithSession(
   const loading = source.start(session, beijingDay());
   renderView(owner, source.getState());
   mediaController.setApi(source.mediaApi());
-  readerAccountKey = session.accountKey;
   applyStoredStyle(page, session.accountKey);
   const state = await loading;
   await applyView(owner, state);
@@ -421,7 +421,6 @@ async function syncReaderSession(
     renderView(owner, failed);
     prepareReadingWindow();
     preferenceEpoch += 1;
-    readerAccountKey = '';
     return false;
   }
   const session = opened.value;
@@ -528,7 +527,6 @@ function resetPageState(): void {
   currentScrollTop = 0;
   pageEpoch += 1;
   sessionEpoch += 1;
-  readerAccountKey = '';
   prepareReadingWindow();
   stopPolling();
 }
@@ -550,7 +548,6 @@ Page({
   },
   async onLoad() {
     activePage = null;
-    readerAccountKey = '';
     mediaObserver?.disconnect();
     mediaObserver = null;
     mediaController.setApi(null);
@@ -570,7 +567,8 @@ Page({
   async onShow() {
     if (activePage !== this) return;
     visible = true;
-    if (generation !== readerGeneration()) {
+    // Native viewers can hide the app. Revalidate an existing reader in place.
+    if (generation !== readerGeneration() && (!initialized || controller === null)) {
       controller?.forgetSession();
       lastScrollNonce = 0;
       controller = null;
