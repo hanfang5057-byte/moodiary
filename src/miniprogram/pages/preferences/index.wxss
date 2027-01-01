@@ -65,6 +65,9 @@
   font-weight: 500;
   line-height: 41px;
 }
+.controls-disabled {
+  opacity: 0.45;
+}
 .options-divider {
   margin-top: 41px;
 }

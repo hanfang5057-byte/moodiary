@@ -93,9 +93,19 @@ it('loads account preferences and renders the selected style', async () => {
   await ctx.onShow();
   expect(ctx.data).toMatchObject({
     accountKey: 'acc-b',
+    ready: true,
     font: 'large',
     showLines: false,
     textStyle: readerTextStyle({ font: 'large', showLines: false }),
+  });
+
+  connectMock.mockResolvedValue({ ok: true, value: { accountKey: 'acc-a' } });
+  await ctx.onShow();
+  expect(ctx.data).toMatchObject({
+    accountKey: 'acc-a',
+    ready: true,
+    font: DEFAULT_READER_PREFERENCES.font,
+    showLines: DEFAULT_READER_PREFERENCES.showLines,
   });
 });
 
@@ -144,10 +154,13 @@ it('saves font size and line preference changes for the current account', async 
   });
 });
 
-it('keeps changes local until an account is connected and clears state on unload', async () => {
+it('ignores changes until an account is connected and clears state on unload', async () => {
   const disconnected = mount();
   disconnected.onFontSelect({ currentTarget: { dataset: { font: 'small' } } });
-  expect(disconnected.data.font).toBe('small');
+  disconnected.toggleLines();
+  disconnected.persist();
+  expect(disconnected.data.font).toBe(DEFAULT_READER_PREFERENCES.font);
+  expect(disconnected.data.showLines).toBe(DEFAULT_READER_PREFERENCES.showLines);
   expect(storage.size).toBe(0);
 
   connectMock.mockResolvedValue({ ok: true, value: { accountKey: 'acc-a' } });
@@ -157,4 +170,62 @@ it('keeps changes local until an account is connected and clears state on unload
   connected.onUnload();
   expect(state.connection).toBeNull();
   expect(state.accountKey).toBe('');
+});
+
+it('invalidates failed reconnects and reads back current-account preferences', async () => {
+  connectMock.mockResolvedValue({ ok: true, value: { accountKey: 'acc-a' } });
+  const ctx = mount();
+  await ctx.onShow();
+  ctx.onFontSelect({ currentTarget: { dataset: { font: 'xlarge' } } });
+  const storedA = storage.get('little-days.reader-preferences.acc-a');
+
+  connectMock.mockResolvedValue({
+    ok: false,
+    error: { code: 'UNAVAILABLE', retryable: true, requestId: null },
+  });
+  await ctx.onShow();
+  expect(ctx.data).toMatchObject({ accountKey: '', ready: false });
+  expect(stateOf(ctx)).toMatchObject({ accountKey: '', connection: null });
+  ctx.toggleLines();
+  ctx.onFontSelect({ currentTarget: { dataset: { font: 'small' } } });
+  expect(ctx.data.font).toBe('xlarge');
+  expect(ctx.data.showLines).toBe(true);
+  expect(storage.get('little-days.reader-preferences.acc-a')).toStrictEqual(storedA);
+
+  storage.set('little-days.reader-preferences.acc-b', { font: 'small', showLines: false });
+  connectMock.mockResolvedValue({ ok: true, value: { accountKey: 'acc-b' } });
+  await ctx.onShow();
+  expect(ctx.data).toMatchObject({
+    accountKey: 'acc-b',
+    ready: true,
+    font: 'small',
+    showLines: false,
+  });
+  ctx.toggleLines();
+  expect(storage.get('little-days.reader-preferences.acc-b')).toStrictEqual({
+    font: 'small',
+    showLines: true,
+  });
+  expect(storage.get('little-days.reader-preferences.acc-a')).toStrictEqual(storedA);
+
+  connectMock.mockResolvedValue({ ok: true, value: { accountKey: 'acc-a' } });
+  await ctx.onShow();
+  expect(ctx.data).toMatchObject({
+    accountKey: 'acc-a',
+    ready: true,
+    font: 'xlarge',
+    showLines: true,
+  });
+});
+
+it('ignores a connection that resolves after unload', async () => {
+  const pending = deferred<unknown>();
+  connectMock.mockReturnValueOnce(pending.promise);
+  const ctx = mount();
+  const showing = ctx.onShow();
+  ctx.onUnload();
+  pending.resolve({ ok: true, value: { accountKey: 'acc-a' } });
+  await showing;
+  expect(ctx.data).toMatchObject({ accountKey: '', ready: false, error: '' });
+  expect(stateOf(ctx)).toMatchObject({ accountKey: '', connection: null });
 });

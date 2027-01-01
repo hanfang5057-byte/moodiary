@@ -19,10 +19,16 @@ const FONT_OPTIONS: readonly FontOption[] = FONT_PRESET_IDS.map((id) => ({
 }));
 const stateOf = readerPageState();
 
+function connectedAccount(page: object): string | null {
+  const state = stateOf(page);
+  return state.connection === null ? null : state.connection.accountKey;
+}
+
 export const page = registerPage({
   data: {
     height: 0,
     accountKey: '',
+    ready: false,
     fonts: [...FONT_OPTIONS],
     font: DEFAULT_READER_PREFERENCES.font,
     showLines: DEFAULT_READER_PREFERENCES.showLines,
@@ -37,7 +43,8 @@ export const page = registerPage({
     const id = ++state.sessionEpoch;
     state.taskEpoch++;
     state.connection = null;
-    this.setData({ error: '' });
+    state.accountKey = '';
+    this.setData({ accountKey: '', ready: false, error: '' });
     const opened = await connect();
     if (id !== state.sessionEpoch) return;
     if (!opened.ok) {
@@ -45,23 +52,27 @@ export const page = registerPage({
       return;
     }
     state.connection = opened.value;
+    state.accountKey = opened.value.accountKey;
     const preferences = wxPreferenceStore.read(opened.value.accountKey);
     this.setData({
       accountKey: opened.value.accountKey,
+      ready: true,
       font: preferences.font,
       showLines: preferences.showLines,
       textStyle: readerTextStyle(preferences),
     });
   },
   persist() {
-    if (this.data.accountKey === '') return;
-    wxPreferenceStore.write(this.data.accountKey, {
+    const accountKey = connectedAccount(this);
+    if (accountKey === null) return;
+    wxPreferenceStore.write(accountKey, {
       font: this.data.font,
       showLines: this.data.showLines,
     });
   },
   onFontSelect(event: { currentTarget: { dataset: { font?: string } } }) {
     const font = event.currentTarget.dataset.font ?? '';
+    if (connectedAccount(this) === null) return;
     if (!isFontPresetId(font)) return;
     this.setData({
       font,
@@ -70,6 +81,7 @@ export const page = registerPage({
     this.persist();
   },
   toggleLines() {
+    if (connectedAccount(this) === null) return;
     const showLines = !this.data.showLines;
     this.setData({
       showLines,

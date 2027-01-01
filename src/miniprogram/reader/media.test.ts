@@ -59,7 +59,9 @@ let openedFiles: string[] = [];
 let openedOptions: Array<{ filePath: string; showMenu?: boolean; fileType?: string }> = [];
 let openDocumentFails = false;
 let lateOpenFailure = false;
+let lateOpenSuccess = false;
 let pendingOpenFailure: (() => void) | null = null;
+let pendingOpenSuccess: (() => void) | null = null;
 
 interface MockObserver {
   relativeToViewport(margins: unknown): MockObserver;
@@ -80,6 +82,7 @@ interface WxMock {
     filePath: string;
     showMenu?: boolean;
     fileType?: string;
+    success?: () => void;
     fail?: () => void;
   }): void;
   createIntersectionObserver?: () => MockObserver;
@@ -150,6 +153,7 @@ const wxMock: WxMock = {
     filePath: string;
     showMenu?: boolean;
     fileType?: string;
+    success?: () => void;
     fail?: () => void;
   }) {
     openedFiles.push(options.filePath);
@@ -157,6 +161,10 @@ const wxMock: WxMock = {
     if (openDocumentFails) {
       if (lateOpenFailure) pendingOpenFailure = options.fail ?? null;
       else options.fail?.();
+    } else if (lateOpenSuccess) {
+      pendingOpenSuccess = options.success ?? null;
+    } else {
+      options.success?.();
     }
   },
 };
@@ -189,7 +197,9 @@ beforeEach(() => {
   openedOptions = [];
   openDocumentFails = false;
   lateOpenFailure = false;
+  lateOpenSuccess = false;
   pendingOpenFailure = null;
+  pendingOpenSuccess = null;
   downloadCalls = [];
   downloadImpl = (id) =>
     Promise.resolve({
@@ -799,6 +809,60 @@ it('previews ready images and videos in native preview and opens documents nativ
   expect(downloadCalls.filter((call) => call.id === 'f')).toHaveLength(1);
 });
 
+it('clears a native open failure after retrying the cached file', async () => {
+  const controller = new MediaController();
+  controller.setApi(api);
+  const file = makeFile('f', 2048);
+  statSize = 2048;
+  downloadImpl = (id) =>
+    Promise.resolve({
+      ok: true,
+      value: { tempFilePath: `/tmp/${id}`, contentType: 'application/pdf', contentLength: 2048 },
+    });
+  openDocumentFails = true;
+  await controller.openFile(file);
+  expect(controller.stateOf('f')).toMatchObject({ phase: 'ready', error: '无法打开该文件' });
+  openDocumentFails = false;
+  await controller.openFile(file);
+  expect(controller.stateOf('f')).toMatchObject({ phase: 'ready', error: '' });
+  expect(openedFiles).toStrictEqual(['/tmp/f', '/tmp/f']);
+  expect(downloadCalls.filter((call) => call.id === 'f')).toHaveLength(1);
+});
+
+it('ignores native open callbacks from an earlier attempt', async () => {
+  const controller = new MediaController();
+  controller.setApi(api);
+  const file = makeFile('f', 2048);
+  statSize = 2048;
+  downloadImpl = (id) =>
+    Promise.resolve({
+      ok: true,
+      value: { tempFilePath: `/tmp/${id}`, contentType: 'application/pdf', contentLength: 2048 },
+    });
+  openDocumentFails = true;
+  lateOpenFailure = true;
+  await controller.openFile(file);
+  const fail = pendingOpenFailure;
+  if (fail === null) throw new Error('openDocument failure callback was not captured');
+  openDocumentFails = false;
+  lateOpenFailure = false;
+  await controller.openFile(file);
+  expect(controller.stateOf('f')).toMatchObject({ phase: 'ready', error: '' });
+  fail();
+  expect(controller.stateOf('f')).toMatchObject({ phase: 'ready', error: '' });
+
+  lateOpenSuccess = true;
+  await controller.openFile(file);
+  const success = pendingOpenSuccess;
+  if (success === null) throw new Error('openDocument success callback was not captured');
+  openDocumentFails = true;
+  lateOpenSuccess = false;
+  await controller.openFile(file);
+  expect(controller.stateOf('f')).toMatchObject({ phase: 'ready', error: '无法打开该文件' });
+  success();
+  expect(controller.stateOf('f')).toMatchObject({ phase: 'ready', error: '无法打开该文件' });
+});
+
 it('plays one audio source at a time with seek, speed and lifecycle events', async () => {
   const controller = new MediaController();
   controller.setApi(api);
@@ -1024,6 +1088,39 @@ it('ignores a late native open failure after the session changes', async () => {
   expect(controller.stateOf('f')).toStrictEqual(IDLE_MEDIA_STATE);
   lateOpenFailure = false;
   openDocumentFails = false;
+});
+
+it('ignores a late native open success after the session changes', async () => {
+  const controller = new MediaController();
+  controller.setApi(api);
+  const file = makeFile('f', 2048);
+  statSize = 2048;
+  downloadImpl = (id) =>
+    Promise.resolve({
+      ok: true,
+      value: { tempFilePath: `/tmp/${id}`, contentType: 'application/pdf', contentLength: 2048 },
+    });
+  lateOpenSuccess = true;
+  await controller.openFile(file);
+  const success = pendingOpenSuccess;
+  if (success === null) throw new Error('openDocument success callback was not captured');
+  controller.reset();
+  downloadImpl = () =>
+    Promise.resolve({
+      ok: false,
+      error: { code: 'UNAVAILABLE', retryable: true, requestId: null },
+    });
+  await controller.openFile(file);
+  expect(controller.stateOf('f')).toMatchObject({
+    phase: 'error',
+    error: '网络暂时不可用，请稍后重试',
+  });
+  success();
+  expect(controller.stateOf('f')).toMatchObject({
+    phase: 'error',
+    error: '网络暂时不可用，请稍后重试',
+  });
+  lateOpenSuccess = false;
 });
 
 it('pauses native media actions while the session is unavailable', async () => {

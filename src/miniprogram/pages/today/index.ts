@@ -75,7 +75,10 @@ let correctingScroll = false;
 let readingEpoch = 0;
 let currentScrollTop = 0;
 let pageEpoch = 0;
+let sessionEpoch = 0;
+let preferenceEpoch = 0;
 let activePage: TodayPageInstance | null = null;
+let readerAccountKey = '';
 let mediaWidth = 324;
 let mediaObserver: MediaVisibilityObserver | null = null;
 const mediaController = new MediaController({
@@ -108,6 +111,26 @@ interface ControllerRequest {
   readonly epoch: number;
 }
 
+interface PageOwner {
+  readonly page: TodayPageInstance;
+  readonly epoch: number;
+  readonly windowEpoch: number;
+  readonly controller: TodayController | null;
+}
+
+function isCurrentOwner(owner: PageOwner): boolean {
+  return (
+    activePage === owner.page &&
+    pageEpoch === owner.epoch &&
+    readingEpoch === owner.windowEpoch &&
+    controller === owner.controller
+  );
+}
+
+function isCurrentPreference(owner: PageOwner, preference: number): boolean {
+  return preference === preferenceEpoch && isCurrentOwner(owner);
+}
+
 function beginControllerRequest(): ControllerRequest | null {
   return controller === null ? null : { controller, epoch: pageEpoch };
 }
@@ -138,7 +161,7 @@ function nextTick(): Promise<void> {
   });
 }
 
-async function applyView(page: TodayPageInstance, state: TodayState): Promise<void> {
+function renderView(page: TodayPageInstance, state: TodayState): void {
   const dayChanged = state.day !== currentDay;
   if (dayChanged) {
     currentDay = state.day;
@@ -166,6 +189,10 @@ async function applyView(page: TodayPageInstance, state: TodayState): Promise<vo
     mediaController.setApi(null);
     mediaController.reset();
   }
+}
+
+async function applyView(page: TodayPageInstance, state: TodayState): Promise<void> {
+  renderView(page, state);
   if (state.scrollTarget !== null && state.scrollNonce !== lastScrollNonce) {
     lastScrollNonce = state.scrollNonce;
     await scrollToTarget(page, state.scrollTarget);
@@ -227,27 +254,55 @@ async function correctScroll(
   }
 }
 
-async function applyStoredPreferences(page: TodayPageInstance, accountKey: string): Promise<void> {
+function applyStoredStyle(page: TodayPageInstance, accountKey: string): void {
   const textStyle = readerTextStyle(wxPreferenceStore.read(accountKey));
-  if (textStyle === page.data.textStyle) return;
-  const position = page.data.view.phase === 'ready' ? await capturePosition() : null;
+  if (textStyle !== page.data.textStyle) page.setData({ textStyle });
+}
+
+async function applyStoredPreferences(
+  page: TodayPageInstance,
+  accountKey: string,
+  owner: PageOwner,
+): Promise<boolean> {
+  const preference = ++preferenceEpoch;
+  const textStyle = readerTextStyle(wxPreferenceStore.read(accountKey));
+  if (textStyle === page.data.textStyle) return true;
+  let position: ReadingPosition | null = null;
+  if (page.data.view.phase === 'ready') {
+    position = await capturePosition();
+    if (!isCurrentPreference(owner, preference)) return false;
+  }
   page.setData({ textStyle });
   if (position !== null) {
     await nextTick();
+    if (!isCurrentPreference(owner, preference)) return false;
     await scrollToTarget(page, { entryId: position.entryId, offset: position.offset });
   }
+  return isCurrentPreference(owner, preference);
 }
 
 async function bootstrap(page: TodayPageInstance): Promise<void> {
   const epoch = ++pageEpoch;
+  sessionEpoch += 1;
   stopPolling();
+  initialized = false;
   prepareReadingWindow();
+  const previous = controller;
+  controller = null;
+  previous?.forgetSession();
   mediaObserver?.disconnect();
   mediaObserver = null;
   mediaController.setApi(null);
   mediaController.reset();
+  const owner: PageOwner = {
+    page,
+    epoch,
+    windowEpoch: readingEpoch,
+    controller: null,
+  };
   if (SERVICE_API_BASE === null) {
-    await applyView(page, blockedState('尚未配置服务地址，暂时无法读取日记。'));
+    renderView(page, blockedState('尚未配置服务地址，暂时无法读取日记。'));
+    readerAccountKey = '';
     initialized = true;
     return;
   }
@@ -256,29 +311,35 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
   });
   generation = readerGeneration();
   const opened = await openSession(api, true);
-  if (epoch !== pageEpoch) {
-    return;
-  }
+  if (!isCurrentOwner(owner)) return;
   if (!opened.ok) {
-    await applyView(page, blockedState(failureMessage(opened.error)));
+    renderView(page, blockedState(failureMessage(opened.error)));
+    readerAccountKey = '';
     initialized = true;
     return;
   }
-  const session = opened.value;
-  mediaController.setApi(api);
-  await applyStoredPreferences(page, session.accountKey);
+  const openedSession = opened.value;
+  if (readerAccountKey === openedSession.accountKey && page.data.view.phase === 'ready') {
+    if (!(await applyStoredPreferences(page, openedSession.accountKey, owner))) return;
+  }
   const source = new TodayController({
     api,
     positions: wxPositionStore,
   });
   controller = source;
-  const state = await source.start(session, beijingDay());
-  if (epoch !== pageEpoch) {
-    source.forgetSession();
+  const currentOwner: PageOwner = { ...owner, controller: source };
+  const loading = source.start(openedSession, beijingDay());
+  renderView(page, source.getState());
+  mediaController.setApi(api);
+  readerAccountKey = openedSession.accountKey;
+  applyStoredStyle(page, openedSession.accountKey);
+  const state = await loading;
+  if (!isCurrentOwner(currentOwner)) {
     return;
   }
-  initialized = true;
   await applyView(page, state);
+  if (!isCurrentOwner(currentOwner)) return;
+  initialized = true;
   startPolling(page);
 }
 
@@ -293,14 +354,22 @@ async function restartWithSession(
   epoch: number,
   session: SessionResponse,
 ): Promise<void> {
-  source.syncSession(session);
-  await applyStoredPreferences(page, session.accountKey);
   prepareReadingWindow();
-  mediaController.setApi(source.mediaApi());
+  const owner: PageOwner = {
+    page,
+    epoch,
+    windowEpoch: readingEpoch,
+    controller: source,
+  };
   const loading = source.start(session, beijingDay());
-  await applyView(page, source.getState());
+  renderView(page, source.getState());
+  mediaController.setApi(source.mediaApi());
+  readerAccountKey = session.accountKey;
+  applyStoredStyle(page, session.accountKey);
   const state = await loading;
-  if (epoch !== pageEpoch) return;
+  if (!isCurrentOwner(owner)) {
+    return;
+  }
   await applyRequestResult(page, state);
 }
 
@@ -309,18 +378,25 @@ async function syncReaderSession(
   source: TodayController,
   epoch: number,
 ): Promise<boolean> {
+  const sync = ++sessionEpoch;
+  const owner: PageOwner = {
+    page,
+    epoch,
+    windowEpoch: readingEpoch,
+    controller: source,
+  };
   const opened = await source.refreshReaderSession();
-  if (epoch !== pageEpoch) return false;
+  if (!isCurrentOwner(owner) || sync !== sessionEpoch) return false;
   if (!opened.ok) {
     const failed = source.failSession(failureMessage(opened.error));
-    await applyRequestResult(page, failed);
+    renderView(page, failed);
+    readerAccountKey = '';
     return false;
   }
   const session = opened.value;
-  await applyStoredPreferences(page, session.accountKey);
   const action = source.syncSession(session);
-  const current = source.getState();
   if (action === 'renewed') mediaController.renewSession(source.mediaApi());
+  const current = source.getState();
   if (action === 'account') {
     currentDay = '';
     scrolledPastHeader = false;
@@ -337,11 +413,14 @@ async function syncReaderSession(
     await restartWithSession(page, source, epoch, session);
     return false;
   }
+  const applied = await applyStoredPreferences(page, session.accountKey, owner);
+  if (!applied) return false;
   if (action === 'renewed') {
-    await applyRequestResult(page, current);
-    return epoch === pageEpoch;
+    const renewed = source.getState();
+    await applyRequestResult(page, renewed);
+    return isCurrentOwner(owner);
   }
-  return true;
+  return isCurrentOwner(owner);
 }
 
 async function applyControllerResult(
@@ -398,12 +477,16 @@ async function capturePosition(): Promise<ReadingPosition | null> {
   }
 }
 
-async function persistPosition(source: TodayController | null = controller): Promise<void> {
+async function persistPosition(
+  source: TodayController | null = controller,
+  epoch = pageEpoch,
+  session = sessionEpoch,
+): Promise<void> {
   if (source === null) {
     return;
   }
   const position = await capturePosition();
-  if (position !== null) {
+  if (position !== null && epoch === pageEpoch && session === sessionEpoch) {
     source.rememberPosition(position.entryId, position.offset);
   }
 }
@@ -417,6 +500,8 @@ function resetPageState(): void {
   scrolledPastHeader = false;
   currentScrollTop = 0;
   pageEpoch += 1;
+  sessionEpoch += 1;
+  readerAccountKey = '';
   prepareReadingWindow();
   stopPolling();
 }
@@ -436,6 +521,7 @@ Page({
   },
   async onLoad() {
     activePage = null;
+    readerAccountKey = '';
     mediaObserver?.disconnect();
     mediaObserver = null;
     mediaController.setApi(null);
@@ -469,13 +555,20 @@ Page({
         restartPolling(this, epoch);
         return;
       }
+      const session = sessionEpoch;
       const previous = request.controller.getState();
       const state = await request.controller.onForeground(beijingDay());
+      if (
+        session !== sessionEpoch ||
+        pageEpoch !== epoch ||
+        controller !== request.controller ||
+        activePage !== this
+      ) {
+        return;
+      }
       if (state !== previous) await applyControllerResult(this, request, state);
     }
-    if (epoch === pageEpoch) {
-      startPolling(this);
-    }
+    startPolling(this);
   },
   async onHide() {
     visible = false;
@@ -493,12 +586,13 @@ Page({
     mediaController.setApi(null);
     mediaController.reset();
     const epoch = ++pageEpoch;
+    const session = ++sessionEpoch;
     const source = controller;
     controller = null;
     if (source !== null) {
       source.forgetSession();
     }
-    await persistPosition(source);
+    await persistPosition(source, epoch, session);
     if (epoch !== pageEpoch) {
       return;
     }
@@ -520,11 +614,18 @@ Page({
       restartPolling(this, epoch);
       return;
     }
+    const session = sessionEpoch;
     const state = await request.controller.retry();
-    await applyControllerResult(this, request, state);
-    if (epoch === pageEpoch) {
-      startPolling(this);
+    if (
+      session !== sessionEpoch ||
+      pageEpoch !== epoch ||
+      controller !== request.controller ||
+      activePage !== this
+    ) {
+      return;
     }
+    await applyControllerResult(this, request, state);
+    startPolling(this);
   },
   async onReaderScroll(event: { readonly detail: { readonly scrollTop: number } }) {
     currentScrollTop = event.detail.scrollTop;
@@ -550,8 +651,17 @@ Page({
     if (request === null) {
       return;
     }
+    const session = sessionEpoch;
     const before = request.controller.getState();
     const anchor = await capturePosition();
+    if (
+      session !== sessionEpoch ||
+      controller !== request.controller ||
+      pageEpoch !== request.epoch ||
+      activePage !== this
+    ) {
+      return;
+    }
     const state = await request.controller.loadOlder();
     const applied = await applyControllerResult(this, request, state);
     if (applied && anchor !== null && state.entries.length > before.entries.length) {

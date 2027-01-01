@@ -306,6 +306,7 @@ export class MediaController {
   private audio: WechatMiniprogram.InnerAudioContext | null = null;
   private audioId: string | null = null;
   private audioRequest = 0;
+  private readonly openRequests = new Map<string, number>();
   private speed = 1;
   private onChange: MediaChangeListener | undefined;
 
@@ -499,12 +500,19 @@ export class MediaController {
     const token = this.token();
     const path = await this.load(media, api);
     if (path === null || !this.isCurrent(token)) return;
+    const request = (this.openRequests.get(media.id) ?? 0) + 1;
+    this.openRequests.set(media.id, request);
+    this.update(media.id, { error: '' });
     wx.openDocument({
       filePath: path,
       fileType: 'pdf',
       showMenu: true,
+      success: () => {
+        if (!this.isCurrent(token) || this.openRequests.get(media.id) !== request) return;
+        this.update(media.id, { error: '' });
+      },
       fail: () => {
-        if (!this.isCurrent(token)) return;
+        if (!this.isCurrent(token) || this.openRequests.get(media.id) !== request) return;
         this.update(media.id, { error: '无法打开该文件' });
       },
     });
@@ -612,6 +620,7 @@ export class MediaController {
     this.epoch += 1;
     this.states.clear();
     this.pending.clear();
+    this.openRequests.clear();
     for (const file of this.files) {
       this.files.delete(file);
       this.discardFile(file);

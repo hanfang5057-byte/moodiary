@@ -13,13 +13,13 @@
 说要带回家给小熊当圣诞树。</view>
    <view class="prefs-divider preview-divider"/>
    <view class="prefs-title">正文字号</view>
-   <view class="font-options">
+   <view class="font-options {{ready ? '' : 'controls-disabled'}}">
     <view wx:for="{{fonts}}" wx:key="id" class="font-option {{font === item.id ? 'font-option-active' : ''}}" data-font="{{item.id}}" bindtap="onFontSelect">{{item.label}}</view>
    </view>
    <view class="prefs-divider options-divider"/>
    <view class="switch-row">
     <text class="prefs-title">纸张横线</text>
-    <view class="switch {{showLines ? 'switch-on' : ''}}" bindtap="toggleLines" aria-role="switch" aria-checked="{{showLines}}">
+    <view class="switch {{showLines ? 'switch-on' : ''}} {{ready ? '' : 'controls-disabled'}}" bindtap="toggleLines" aria-role="switch" aria-checked="{{showLines}}" aria-disabled="{{!ready}}">
      <view class="switch-knob"/>
     </view>
    </view>

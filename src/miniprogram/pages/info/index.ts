@@ -33,7 +33,7 @@ export const INFO_CONTENT: Readonly<Record<InfoType, InfoContent>> = {
       },
     ],
     finalHeading: '在哪里查看？',
-    finalBody: '等小微确认保存后，回到「今天」阅读。\n补记的内容可以在「回忆」里按日期查找。',
+    finalBody: '等小微提示保存成功后，回到「今天」阅读。\n补记的内容可以在「回忆」里按日期查找。',
   },
   privacy: {
     title: '隐私与数据',
@@ -45,12 +45,12 @@ export const INFO_CONTENT: Readonly<Record<InfoType, InfoContent>> = {
         body: '日记与附件只用于在「今天」和「回忆」\n中展示。',
       },
       {
-        heading: '写入由你确认',
-        body: '只有你确认后，小微才会写入新的记录；\n小程序内不提供编辑入口。',
+        heading: '写入由你发起',
+        body: '只有你明确要求记录时，小微才会写入新的记录；\n小程序内不提供编辑入口。',
       },
     ],
     finalHeading: '删除与导出',
-    finalBody: '如需删除或导出，请在微信里告诉小微；\n小程序内仅提供阅读。',
+    finalBody: '当前版本暂不支持删除或导出日记；\n后续如开放会在此说明。',
   },
   help: {
     title: '帮助与反馈',
@@ -67,7 +67,7 @@ export const INFO_CONTENT: Readonly<Record<InfoType, InfoContent>> = {
       },
     ],
     finalHeading: '还有其他问题？',
-    finalBody: '在微信里把问题告诉小微；\n也可以回到「我的」查看使用指南。',
+    finalBody: '当前版本暂未开放反馈入口；\n可以先查看使用指南，了解记录方式。',
   },
   about: {
     title: '关于说一句日记',

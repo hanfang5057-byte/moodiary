@@ -43,8 +43,8 @@
  <image class="reader-rings" src="/assets/rings.png"/>
  </view>
 <view wx:if="{{view.pendingCount > 0}}" class="new-records" bindtap="onRefreshNew">{{view.pendingCount}} 条新记录 ↓</view>
-<view wx:if="{{view.entries.length && (view.pageError || view.changeError)}}" class="refresh-toast">
- <text class="refresh-toast-text">刷新失败，已保留上次内容</text>
+<view wx:if="{{view.pageError || view.changeError}}" class="refresh-toast">
+ <text class="refresh-toast-text">{{view.pageError || view.changeError}}</text>
  <text class="refresh-toast-action" bindtap="onRetry">重试</text>
 </view>
 </view>

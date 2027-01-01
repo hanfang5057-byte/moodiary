@@ -35,3 +35,18 @@ it('renders every information page and falls back to the guide', () => {
   empty.onLoad({});
   expect(empty.data).toMatchObject(INFO_CONTENT.guide);
 });
+
+it('only describes capabilities that the current app and journal skill support', () => {
+  const privacy = INFO_CONTENT.privacy;
+  expect(privacy.sections.map((section) => section.heading)).toContain('写入由你发起');
+  expect(privacy.sections.find((section) => section.heading === '写入由你发起')?.body).toBe(
+    '只有你明确要求记录时，小微才会写入新的记录；\n小程序内不提供编辑入口。',
+  );
+  expect(privacy.finalHeading).toBe('删除与导出');
+  expect(privacy.finalBody).toBe('当前版本暂不支持删除或导出日记；\n后续如开放会在此说明。');
+  expect(privacy.finalBody).not.toContain('小微');
+  expect(INFO_CONTENT.guide.finalBody).toContain('等小微提示保存成功后');
+  expect(INFO_CONTENT.help.finalBody).toBe(
+    '当前版本暂未开放反馈入口；\n可以先查看使用指南，了解记录方式。',
+  );
+});
