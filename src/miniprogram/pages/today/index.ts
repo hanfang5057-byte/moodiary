@@ -66,7 +66,7 @@ let controller: TodayController | null = null;
 let initialized = false;
 let visible = false;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
-let polling = false;
+let pollTask: ActivePageOwner | null = null;
 let currentDay = '';
 let scrolledPastHeader = false;
 let lastScrollNonce = 0;
@@ -100,13 +100,19 @@ function rememberActivePage(page: TodayPageInstance): void {
   activePage = page;
 }
 
-function setupMediaObserver(page: TodayPageInstance): void {
+function setupMediaObserver(owner: PageOwner): void {
   mediaObserver?.disconnect();
-  if (page.data.view.phase !== 'ready') return;
-  mediaObserver = observeEntryMedia(() => page.data.entryViews, mediaController);
+  if (owner.page.data.view.phase !== 'ready') return;
+  mediaObserver = observeEntryMedia(() => owner.page.data.entryViews, {
+    ensureVisible(mediaList) {
+      if (!isCurrentOwner(owner)) return;
+      mediaController.ensureVisible(mediaList);
+    },
+  });
 }
 
 interface ControllerRequest {
+  readonly owner: ActivePageOwner;
   readonly controller: TodayController;
   readonly epoch: number;
 }
@@ -116,6 +122,10 @@ interface PageOwner {
   readonly epoch: number;
   readonly windowEpoch: number;
   readonly controller: TodayController | null;
+}
+
+interface ActivePageOwner extends PageOwner {
+  readonly controller: TodayController;
 }
 
 function isCurrentOwner(owner: PageOwner): boolean {
@@ -131,12 +141,19 @@ function isCurrentPreference(owner: PageOwner, preference: number): boolean {
   return preference === preferenceEpoch && isCurrentOwner(owner);
 }
 
-function beginControllerRequest(): ControllerRequest | null {
-  return controller === null ? null : { controller, epoch: pageEpoch };
+function activeOwnerFor(page: TodayPageInstance): ActivePageOwner | null {
+  const source = controller;
+  if (activePage !== page || source === null) return null;
+  return { page, epoch: pageEpoch, windowEpoch: readingEpoch, controller: source };
 }
 
-function isCurrentRequest(request: ControllerRequest): boolean {
-  return controller === request.controller && pageEpoch === request.epoch;
+function requestFor(owner: ActivePageOwner): ControllerRequest {
+  return { owner, controller: owner.controller, epoch: owner.epoch };
+}
+
+function beginControllerRequest(page: TodayPageInstance): ControllerRequest | null {
+  const owner = activeOwnerFor(page);
+  return owner === null ? null : requestFor(owner);
 }
 
 function prepareReadingWindow(): void {
@@ -161,7 +178,9 @@ function nextTick(): Promise<void> {
   });
 }
 
-function renderView(page: TodayPageInstance, state: TodayState): void {
+function renderView(owner: PageOwner, state: TodayState): boolean {
+  if (!isCurrentOwner(owner)) return false;
+  const page = owner.page;
   const dayChanged = state.day !== currentDay;
   if (dayChanged) {
     currentDay = state.day;
@@ -180,7 +199,8 @@ function renderView(page: TodayPageInstance, state: TodayState): void {
     pendingTarget = null;
   }
   page.setData(patch, () => {
-    if (activePage === page) setupMediaObserver(page);
+    if (!isCurrentOwner(owner)) return;
+    setupMediaObserver(owner);
   });
   if (state.authExpired) {
     stopPolling();
@@ -189,68 +209,62 @@ function renderView(page: TodayPageInstance, state: TodayState): void {
     mediaController.setApi(null);
     mediaController.reset();
   }
+  return true;
 }
 
-async function applyView(page: TodayPageInstance, state: TodayState): Promise<void> {
-  renderView(page, state);
+async function applyView(owner: PageOwner, state: TodayState): Promise<boolean> {
+  if (!renderView(owner, state)) return false;
   if (state.scrollTarget !== null && state.scrollNonce !== lastScrollNonce) {
     lastScrollNonce = state.scrollNonce;
-    await scrollToTarget(page, state.scrollTarget);
+    await scrollToTarget(owner, state.scrollTarget);
   }
+  return isCurrentOwner(owner);
 }
 
-async function scrollToTarget(page: TodayPageInstance, target: ScrollTarget): Promise<void> {
-  const epoch = pageEpoch;
-  const windowEpoch = readingEpoch;
+async function scrollToTarget(owner: PageOwner, target: ScrollTarget): Promise<void> {
+  if (!isCurrentOwner(owner)) return;
   pendingTarget = target;
+  const page = owner.page;
+  const remains = () => isCurrentOwner(owner) && pendingTarget === target;
   await new Promise<void>((resolve) => {
     page.setData({ scrollIntoView: '' }, () => {
+      if (!remains()) {
+        resolve();
+        return;
+      }
       page.setData({ scrollIntoView: 'entry-' + target.entryId }, () => {
         resolve();
       });
     });
   });
   await nextTick();
-  if (epoch !== pageEpoch || windowEpoch !== readingEpoch) {
-    return;
-  }
-  await correctScroll(page, epoch, windowEpoch);
+  if (!remains()) return;
+  await correctScroll(owner);
 }
 
-async function correctScroll(
-  page: TodayPageInstance,
-  epoch = pageEpoch,
-  windowEpoch = readingEpoch,
-): Promise<void> {
-  if (
-    epoch !== pageEpoch ||
-    windowEpoch !== readingEpoch ||
-    pendingTarget === null ||
-    correctingScroll
-  ) {
-    return;
-  }
-  const target = pendingTarget;
+async function correctScroll(owner: PageOwner): Promise<void> {
+  if (!isCurrentOwner(owner) || pendingTarget === null || correctingScroll) return;
+  let target: ScrollTarget | null = pendingTarget;
   correctingScroll = true;
   try {
-    const measurement = await measureReader();
-    if (epoch !== pageEpoch || windowEpoch !== readingEpoch) {
-      return;
-    }
-    const nextScrollTop = scrollTopForTarget(measurement, target);
-    if (nextScrollTop !== null) {
+    while (target !== null) {
+      const measurement = await measureReader();
+      if (!isCurrentOwner(owner)) return;
+      if (pendingTarget !== target) {
+        target = pendingTarget;
+        continue;
+      }
+      const nextScrollTop = scrollTopForTarget(measurement, target);
+      if (nextScrollTop === null) return;
       pendingTarget = null;
       currentScrollTop = nextScrollTop;
-      page.setData({ scrollTop: nextScrollTop });
+      owner.page.setData({ scrollTop: nextScrollTop });
+      target = pendingTarget;
     }
   } catch {
-    if (epoch === pageEpoch && windowEpoch === readingEpoch) {
-      pendingTarget = null;
-    }
+    if (isCurrentOwner(owner)) pendingTarget = null;
   } finally {
-    if (windowEpoch === readingEpoch) {
-      correctingScroll = false;
-    }
+    if (isCurrentOwner(owner)) correctingScroll = false;
   }
 }
 
@@ -266,7 +280,7 @@ async function applyStoredPreferences(
 ): Promise<boolean> {
   const preference = ++preferenceEpoch;
   const textStyle = readerTextStyle(wxPreferenceStore.read(accountKey));
-  if (textStyle === page.data.textStyle) return true;
+  if (textStyle === page.data.textStyle) return isCurrentOwner(owner);
   let position: ReadingPosition | null = null;
   if (page.data.view.phase === 'ready') {
     position = await capturePosition();
@@ -276,7 +290,7 @@ async function applyStoredPreferences(
   if (position !== null) {
     await nextTick();
     if (!isCurrentPreference(owner, preference)) return false;
-    await scrollToTarget(page, { entryId: position.entryId, offset: position.offset });
+    await scrollToTarget(owner, { entryId: position.entryId, offset: position.offset });
   }
   return isCurrentPreference(owner, preference);
 }
@@ -301,7 +315,7 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
     controller: null,
   };
   if (SERVICE_API_BASE === null) {
-    renderView(page, blockedState('尚未配置服务地址，暂时无法读取日记。'));
+    renderView(owner, blockedState('尚未配置服务地址，暂时无法读取日记。'));
     readerAccountKey = '';
     initialized = true;
     return;
@@ -313,7 +327,7 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
   const opened = await openSession(api, true);
   if (!isCurrentOwner(owner)) return;
   if (!opened.ok) {
-    renderView(page, blockedState(failureMessage(opened.error)));
+    renderView(owner, blockedState(failureMessage(opened.error)));
     readerAccountKey = '';
     initialized = true;
     return;
@@ -321,31 +335,23 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
   const openedSession = opened.value;
   if (readerAccountKey === openedSession.accountKey && page.data.view.phase === 'ready') {
     if (!(await applyStoredPreferences(page, openedSession.accountKey, owner))) return;
+    if (!isCurrentOwner(owner)) return;
   }
   const source = new TodayController({
     api,
     positions: wxPositionStore,
   });
   controller = source;
-  const currentOwner: PageOwner = { ...owner, controller: source };
+  const currentOwner: ActivePageOwner = { ...owner, controller: source };
   const loading = source.start(openedSession, beijingDay());
-  renderView(page, source.getState());
+  renderView(currentOwner, source.getState());
   mediaController.setApi(api);
   readerAccountKey = openedSession.accountKey;
   applyStoredStyle(page, openedSession.accountKey);
   const state = await loading;
-  if (!isCurrentOwner(currentOwner)) {
-    return;
-  }
-  await applyView(page, state);
-  if (!isCurrentOwner(currentOwner)) return;
+  if (!(await applyView(currentOwner, state))) return;
   initialized = true;
-  startPolling(page);
-}
-
-async function applyRequestResult(page: TodayPageInstance, state: TodayState): Promise<boolean> {
-  await applyView(page, state);
-  return true;
+  startPolling(currentOwner);
 }
 
 async function restartWithSession(
@@ -355,22 +361,20 @@ async function restartWithSession(
   session: SessionResponse,
 ): Promise<void> {
   prepareReadingWindow();
-  const owner: PageOwner = {
+  const owner: ActivePageOwner = {
     page,
     epoch,
     windowEpoch: readingEpoch,
     controller: source,
   };
   const loading = source.start(session, beijingDay());
-  renderView(page, source.getState());
+  renderView(owner, source.getState());
   mediaController.setApi(source.mediaApi());
   readerAccountKey = session.accountKey;
   applyStoredStyle(page, session.accountKey);
   const state = await loading;
-  if (!isCurrentOwner(owner)) {
-    return;
-  }
-  await applyRequestResult(page, state);
+  await applyView(owner, state);
+  startPolling(owner);
 }
 
 async function syncReaderSession(
@@ -379,7 +383,7 @@ async function syncReaderSession(
   epoch: number,
 ): Promise<boolean> {
   const sync = ++sessionEpoch;
-  const owner: PageOwner = {
+  const owner: ActivePageOwner = {
     page,
     epoch,
     windowEpoch: readingEpoch,
@@ -389,7 +393,7 @@ async function syncReaderSession(
   if (!isCurrentOwner(owner) || sync !== sessionEpoch) return false;
   if (!opened.ok) {
     const failed = source.failSession(failureMessage(opened.error));
-    renderView(page, failed);
+    renderView(owner, failed);
     readerAccountKey = '';
     return false;
   }
@@ -417,51 +421,47 @@ async function syncReaderSession(
   if (!applied) return false;
   if (action === 'renewed') {
     const renewed = source.getState();
-    await applyRequestResult(page, renewed);
-    return isCurrentOwner(owner);
+    return applyView(owner, renewed);
   }
   return isCurrentOwner(owner);
 }
 
 async function applyControllerResult(
-  page: TodayPageInstance,
   request: ControllerRequest,
   state: TodayState,
 ): Promise<boolean> {
-  if (!isCurrentRequest(request)) return false;
-  if (!state.authExpired) return applyRequestResult(page, state);
-  await syncReaderSession(page, request.controller, request.epoch);
+  const owner = request.owner;
+  if (!isCurrentOwner(owner)) return false;
+  if (!state.authExpired) return applyView(owner, state);
+  await syncReaderSession(owner.page, request.controller, request.epoch);
   return false;
 }
 
-function restartPolling(page: TodayPageInstance, epoch: number): void {
-  if (epoch === pageEpoch) startPolling(page);
-}
-
-function startPolling(page: TodayPageInstance): void {
+function startPolling(owner: ActivePageOwner): void {
+  if (!isCurrentOwner(owner)) return;
   stopPolling();
-  if (!visible || controller === null || controller.getState().authExpired) {
-    return;
-  }
-  pollTimer = setInterval(() => {
-    const source = controller;
-    if (polling || !visible || source === null || source.getState().authExpired) {
+  const source = owner.controller;
+  if (!visible || source.getState().authExpired) return;
+  const request = requestFor(owner);
+  const timer = setInterval(() => {
+    if (!isCurrentOwner(owner) || !visible || source.getState().authExpired) {
       return;
     }
-    const epoch = pageEpoch;
-    polling = true;
+    if (pollTask !== null && isCurrentOwner(pollTask)) return;
+    pollTask = owner;
     const stateBefore = source.getState();
     const check = source.onForeground(beijingDay());
     check
       .then(async (state) => {
-        if (state === stateBefore) return;
-        await applyControllerResult(page, { controller: source, epoch }, state);
+        if (!isCurrentOwner(owner) || state === stateBefore) return;
+        await applyControllerResult(request, state);
       })
       .catch(() => undefined)
       .finally(() => {
-        polling = false;
+        if (pollTask === owner) pollTask = null;
       });
   }, POLL_INTERVAL_MS);
+  pollTimer = timer;
 }
 
 async function capturePosition(): Promise<ReadingPosition | null> {
@@ -495,7 +495,7 @@ function resetPageState(): void {
   controller = null;
   initialized = false;
   visible = false;
-  polling = false;
+  pollTask = null;
   currentDay = '';
   scrolledPastHeader = false;
   currentScrollTop = 0;
@@ -548,27 +548,15 @@ Page({
       return;
     }
     if (!initialized) return;
-    const epoch = pageEpoch;
-    const request = beginControllerRequest();
-    if (request !== null) {
-      if (!(await syncReaderSession(this, request.controller, epoch))) {
-        restartPolling(this, epoch);
-        return;
-      }
-      const session = sessionEpoch;
-      const previous = request.controller.getState();
-      const state = await request.controller.onForeground(beijingDay());
-      if (
-        session !== sessionEpoch ||
-        pageEpoch !== epoch ||
-        controller !== request.controller ||
-        activePage !== this
-      ) {
-        return;
-      }
-      if (state !== previous) await applyControllerResult(this, request, state);
-    }
-    startPolling(this);
+    const request = beginControllerRequest(this);
+    if (request === null) return;
+    if (!(await syncReaderSession(this, request.controller, request.epoch))) return;
+    const session = sessionEpoch;
+    const previous = request.controller.getState();
+    const state = await request.controller.onForeground(beijingDay());
+    if (session !== sessionEpoch || !isCurrentOwner(request.owner)) return;
+    if (state !== previous) await applyControllerResult(request, state);
+    startPolling(request.owner);
   },
   async onHide() {
     visible = false;
@@ -599,82 +587,72 @@ Page({
     resetPageState();
   },
   async onRetry() {
-    if (controller === null) {
+    if (activePage !== this) return;
+    const source = controller;
+    if (source === null) {
       await bootstrap(this);
       return;
     }
-    if (controller.getState().authExpired) {
+    if (source.getState().authExpired) {
       controller = null;
       await bootstrap(this);
       return;
     }
-    const epoch = pageEpoch;
-    const request: ControllerRequest = { controller, epoch };
-    if (!(await syncReaderSession(this, request.controller, epoch))) {
-      restartPolling(this, epoch);
-      return;
-    }
+    const owner: ActivePageOwner = {
+      page: this,
+      epoch: pageEpoch,
+      windowEpoch: readingEpoch,
+      controller: source,
+    };
+    const request = requestFor(owner);
+    if (!(await syncReaderSession(this, source, owner.epoch))) return;
     const session = sessionEpoch;
-    const state = await request.controller.retry();
-    if (
-      session !== sessionEpoch ||
-      pageEpoch !== epoch ||
-      controller !== request.controller ||
-      activePage !== this
-    ) {
-      return;
-    }
-    await applyControllerResult(this, request, state);
-    startPolling(this);
+    const state = await source.retry();
+    if (session !== sessionEpoch || !isCurrentOwner(owner)) return;
+    await applyControllerResult(request, state);
+    startPolling(owner);
   },
   async onReaderScroll(event: { readonly detail: { readonly scrollTop: number } }) {
+    const owner = activeOwnerFor(this);
+    if (owner === null) return;
     currentScrollTop = event.detail.scrollTop;
     const pastHeader = currentScrollTop >= DAY_HEADER_HEIGHT;
     if (pastHeader !== scrolledPastHeader) {
       scrolledPastHeader = pastHeader;
-      if (controller !== null) {
-        this.setData({ navTitle: todayNavigationTitle(currentDay, scrolledPastHeader) });
-      }
+      this.setData({ navTitle: todayNavigationTitle(currentDay, scrolledPastHeader) });
     }
-    await correctScroll(this);
+    await correctScroll(owner);
   },
   async onScrollToLower() {
-    const request = beginControllerRequest();
+    const request = beginControllerRequest(this);
     if (request === null) {
       return;
     }
     const state = await request.controller.loadNewer();
-    await applyControllerResult(this, request, state);
+    await applyControllerResult(request, state);
   },
   async onScrollToUpper() {
-    const request = beginControllerRequest();
+    const request = beginControllerRequest(this);
     if (request === null) {
       return;
     }
     const session = sessionEpoch;
     const before = request.controller.getState();
     const anchor = await capturePosition();
-    if (
-      session !== sessionEpoch ||
-      controller !== request.controller ||
-      pageEpoch !== request.epoch ||
-      activePage !== this
-    ) {
-      return;
-    }
+    if (session !== sessionEpoch || !isCurrentOwner(request.owner)) return;
     const state = await request.controller.loadOlder();
-    const applied = await applyControllerResult(this, request, state);
+    const applied = await applyControllerResult(request, state);
     if (applied && anchor !== null && state.entries.length > before.entries.length) {
-      await scrollToTarget(this, anchor);
+      await scrollToTarget(request.owner, anchor);
     }
   },
   async onRefreshNew() {
-    const request = beginControllerRequest();
+    const request = beginControllerRequest(this);
     if (request === null) {
       return;
     }
     const state = await request.controller.refreshNew();
-    await applyControllerResult(this, request, state);
+    await applyControllerResult(request, state);
   },
   async onMediaOpen(event: {
     readonly currentTarget: {

@@ -2394,3 +2394,327 @@ it('shows empty-day polling failures without dropping the empty state and retrie
   expect(c.data.view).toMatchObject({ phase: 'ready', changeError: '' });
   expect(c.data.view.entries.map((item) => item.entryId)).toStrictEqual(['e4']);
 });
+
+it('keeps the new poll when a stale onShow finishes after another page takes over', async () => {
+  if (!page) throw new Error('missing page');
+  const first = makeContext();
+  activeContext = first;
+  const firstLoad = page.onLoad.call(first);
+  await page.onShow.call(first);
+  await firstLoad;
+  const staleObserver = observerCallback;
+  if (staleObserver === null) throw new Error('observer was not installed');
+
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-29T04:00:00Z'));
+  accountReply = (options) =>
+    options.success({
+      statusCode: 200,
+      data: { ...accountResponse, today: '2026-12-29' },
+    });
+  storage.set(`little-days.reader-position.${accountKey}.2026-12-29`, {
+    entryId: 'e2',
+    offset: 24,
+  });
+  const image: Media = {
+    id: 'img-1',
+    kind: 'image',
+    name: 'a.jpg',
+    mime: 'image/jpeg',
+    bytes: 100,
+    hasThumb: false,
+    width: 100,
+    height: 100,
+  };
+  dayReply = (options) =>
+    options.success({
+      statusCode: 200,
+      data: dayResponse([{ ...entry('e2'), media: [image] }, entry('e3')]),
+    });
+  deferNextTick = true;
+  const showing = page.onShow.call(first);
+  for (let attempt = 0; attempt < 4; attempt += 1) await flush();
+  const pendingTick = deferredNextTickCallback;
+  if (pendingTick === null) throw new Error('nextTick was not deferred');
+
+  const second = makeContext();
+  activeContext = second;
+  const secondLoad = page.onLoad.call(second);
+  await page.onShow.call(second);
+  await secondLoad;
+  expect(second.data.view.phase).toBe('ready');
+  const poll = intervalCallback;
+  if (poll === null) throw new Error('polling was not scheduled');
+  const cleared = intervalCleared;
+  pendingTick();
+  await showing;
+  await flush();
+  expect(intervalCallback).toBe(poll);
+  expect(intervalCleared).toBe(cleared);
+
+  requests = [];
+  staleObserver({ id: 'entry-e2' });
+  expect(requests).toHaveLength(0);
+  changesReply = (options) =>
+    options.success({
+      statusCode: 200,
+      data: { addedCount: 1, firstAddedId: 'e4', version: 'v_8' },
+    });
+  intervalCallback?.();
+  await flush();
+  expect(second.data.view.pendingCount).toBe(1);
+  expect(first.data.view.pendingCount).toBe(0);
+});
+
+it('does not let an old poll clear the new poll lock', async () => {
+  if (!page) throw new Error('missing page');
+  const first = makeContext();
+  activeContext = first;
+  const firstLoad = page.onLoad.call(first);
+  await page.onShow.call(first);
+  await firstLoad;
+
+  const held: RequestOptions[] = [];
+  changesReply = (options) => {
+    held.push(options);
+  };
+  const firstPoll = intervalCallback;
+  if (firstPoll === null) throw new Error('polling was not scheduled');
+  firstPoll();
+  await flush();
+  expect(held).toHaveLength(1);
+
+  const second = makeContext();
+  activeContext = second;
+  const secondLoad = page.onLoad.call(second);
+  await page.onShow.call(second);
+  await secondLoad;
+  const secondPoll = intervalCallback;
+  if (secondPoll === null) throw new Error('new polling was not scheduled');
+  secondPoll();
+  await flush();
+  expect(held).toHaveLength(2);
+  secondPoll();
+  await flush();
+  expect(held).toHaveLength(2);
+
+  const firstCheck = held[0];
+  if (firstCheck === undefined) throw new Error('first poll request was not sent');
+  firstCheck.success({
+    statusCode: 200,
+    data: { addedCount: 1, firstAddedId: 'a4', version: 'v_8' },
+  });
+  await flush();
+  secondPoll();
+  await flush();
+  expect(held).toHaveLength(2);
+
+  const secondCheck = held[1];
+  if (secondCheck === undefined) throw new Error('second poll request was not sent');
+  secondCheck.success({
+    statusCode: 200,
+    data: { addedCount: 1, firstAddedId: 'b4', version: 'v_8' },
+  });
+  await flush();
+  expect(second.data.view.pendingCount).toBe(1);
+  expect(first.data.view.pendingCount).toBe(0);
+});
+
+it('ignores a delayed scroll callback after another page takes over', async () => {
+  if (!page) throw new Error('missing page');
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 120, bottom: 200 }],
+  };
+  const first = makeContext();
+  activeContext = first;
+  const firstLoad = page.onLoad.call(first);
+  await page.onShow.call(first);
+  await firstLoad;
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'large',
+    showLines: false,
+  });
+  deferNextTick = true;
+  const showing = page.onShow.call(first);
+  await flush();
+  const pendingTick = deferredNextTickCallback;
+  if (pendingTick === null) throw new Error('nextTick was not deferred');
+  deferNextSetData = true;
+  pendingTick();
+  await flush();
+  const staleCallback = deferredSetDataCallback;
+  if (staleCallback === null) throw new Error('scroll callback was not deferred');
+
+  const second = makeContext();
+  activeContext = second;
+  const secondLoad = page.onLoad.call(second);
+  await page.onShow.call(second);
+  await secondLoad;
+  second.data.scrollIntoView = 'entry-B1';
+  const setData = vi.spyOn(first, 'setData');
+  staleCallback();
+  await showing;
+  await flush();
+  expect(setData).not.toHaveBeenCalled();
+  expect(second.data.scrollIntoView).toBe('entry-B1');
+});
+
+it('replaces an in-flight scroll correction with a newer target in the same window', async () => {
+  if (!page) throw new Error('missing page');
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 120, bottom: 200 }],
+  };
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'large',
+    showLines: false,
+  });
+  deferNextTick = true;
+  const firstShowing = page.onShow.call(c);
+  await flush();
+  const pendingTick = deferredNextTickCallback;
+  if (pendingTick === null) throw new Error('nextTick was not deferred');
+  deferNextQuery = true;
+  pendingTick();
+  await flush();
+  const staleMeasurement = deferredQueryCallback;
+  if (staleMeasurement === null) throw new Error('scroll measurement was not deferred');
+
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 100 },
+    entries: [{ id: 'e3', top: 300, bottom: 380 }],
+  };
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'small',
+    showLines: false,
+  });
+  await page.onShow.call(c);
+  staleMeasurement([{ top: 0, bottom: 800, scrollTop: 0 }, [{ id: 'e2', top: 120, bottom: 200 }]]);
+  await firstShowing;
+  await flush();
+  expect(c.data.textStyle).toBe(readerTextStyle({ font: 'small', showLines: false }));
+  expect(c.data.scrollIntoView).toBe('entry-e3');
+  expect(c.data.scrollTop).toBe(100);
+});
+
+it('does not scroll after an older-entry request stops owning the page', async () => {
+  if (!page) throw new Error('missing page');
+  const registered = page;
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 120, bottom: 200 }],
+  };
+  const first = makeContext();
+  activeContext = first;
+  const firstLoad = page.onLoad.call(first);
+  await page.onShow.call(first);
+  await firstLoad;
+  dayReply = (options, body) => {
+    if (body.cursor !== undefined) {
+      options.success({
+        statusCode: 200,
+        data: dayResponse([entry('e2'), entry('e3'), entry('e4')], {
+          version: 'v_7',
+          before: null,
+          after: 'a',
+        }),
+      });
+      return;
+    }
+    options.success({ statusCode: 200, data: dayResponse([entry('e2'), entry('e3')]) });
+  };
+  const second = makeContext();
+  const secondLoad: { pending: Promise<void> | null } = { pending: null };
+  let swapped = false;
+  const scrollWrites: string[] = [];
+  const originalSetData = first.setData.bind(first);
+  first.setData = (patch, callback) => {
+    if (typeof patch.scrollIntoView === 'string') scrollWrites.push(patch.scrollIntoView);
+    originalSetData(patch, callback);
+    if (!swapped && 'view' in patch) {
+      swapped = true;
+      queueMicrotask(() => {
+        activeContext = second;
+        secondLoad.pending = registered.onLoad.call(second);
+      });
+    }
+  };
+  await page.onScrollToUpper.call(first);
+  if (secondLoad.pending === null) throw new Error('second page was not started');
+  await secondLoad.pending;
+  expect(swapped).toBe(true);
+  expect(scrollWrites).toStrictEqual([]);
+  expect(second.data.scrollIntoView).not.toBe('entry-e2');
+});
+
+it('does not assign a bootstrap controller after a preference read lets another page take over', async () => {
+  if (!page) throw new Error('missing page');
+  const registered = page;
+  const first = makeContext();
+  activeContext = first;
+  const firstLoad = page.onLoad.call(first);
+  await page.onShow.call(first);
+  await firstLoad;
+  const originalStyle = first.data.textStyle;
+  const otherAccountKey = '22222222-2222-4222-8222-222222222222';
+  const second = makeContext();
+  const secondLoad: { pending: Promise<void> | null } = { pending: null };
+  const originalGetStorageSync = fakeWx.getStorageSync.bind(fakeWx);
+  let triggered = false;
+  fakeWx.getStorageSync = (key: string) => {
+    const value = originalGetStorageSync(key);
+    if (!triggered && key === `little-days.reader-preferences.${accountKey}`) {
+      triggered = true;
+      queueMicrotask(() => {
+        sessionReply = (options) =>
+          options.success({
+            statusCode: 200,
+            data: { ...sessionResponse, token: 'other-token', accountKey: otherAccountKey },
+          });
+        clearReaderSession();
+        activeContext = second;
+        secondLoad.pending = registered.onLoad.call(second);
+      });
+    }
+    return value;
+  };
+  try {
+    clearReaderSession();
+    await page.onShow.call(first);
+    if (secondLoad.pending === null) throw new Error('second page was not started');
+    await secondLoad.pending;
+    await flush();
+    expect(triggered).toBe(true);
+    expect(second.data.view.phase).toBe('ready');
+    requests = [];
+    await page.onShow.call(second);
+    const changes = requests.find((request) => request.url.endsWith('/api/v1/days/changes'));
+    expect(changes?.header.Authorization).toBe('Bearer other-token');
+    expect(first.data.textStyle).toBe(originalStyle);
+  } finally {
+    fakeWx.getStorageSync = originalGetStorageSync;
+  }
+});
+
+it('ignores retry invoked on a page that no longer owns the reader', async () => {
+  if (!page) throw new Error('missing page');
+  const first = makeContext();
+  activeContext = first;
+  const firstLoad = page.onLoad.call(first);
+  await page.onShow.call(first);
+  await firstLoad;
+  const second = makeContext();
+  activeContext = second;
+  const secondLoad = page.onLoad.call(second);
+  await page.onShow.call(second);
+  await secondLoad;
+  requests = [];
+  await page.onRetry.call(first);
+  expect(requests).toHaveLength(0);
+  expect(second.data.view.phase).toBe('ready');
+});
