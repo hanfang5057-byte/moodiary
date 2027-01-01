@@ -68,6 +68,7 @@ let scrolledPastHeader = false;
 let lastScrollNonce = 0;
 let pendingTarget: ScrollTarget | null = null;
 let correctingScroll = false;
+let readingEpoch = 0;
 let currentScrollTop = 0;
 let pageEpoch = 0;
 let activePage: TodayPageInstance | null = null;
@@ -109,6 +110,13 @@ function beginControllerRequest(): ControllerRequest | null {
 
 function isCurrentRequest(request: ControllerRequest): boolean {
   return controller === request.controller && pageEpoch === request.epoch;
+}
+
+function prepareReadingWindow(): void {
+  readingEpoch += 1;
+  lastScrollNonce = 0;
+  pendingTarget = null;
+  correctingScroll = false;
 }
 
 function stopPolling(): void {
@@ -162,6 +170,7 @@ async function applyView(page: TodayPageInstance, state: TodayState): Promise<vo
 
 async function scrollToTarget(page: TodayPageInstance, target: ScrollTarget): Promise<void> {
   const epoch = pageEpoch;
+  const windowEpoch = readingEpoch;
   pendingTarget = target;
   await new Promise<void>((resolve) => {
     page.setData({ scrollIntoView: '' }, () => {
@@ -171,21 +180,30 @@ async function scrollToTarget(page: TodayPageInstance, target: ScrollTarget): Pr
     });
   });
   await nextTick();
-  if (epoch !== pageEpoch) {
+  if (epoch !== pageEpoch || windowEpoch !== readingEpoch) {
     return;
   }
-  await correctScroll(page, epoch);
+  await correctScroll(page, epoch, windowEpoch);
 }
 
-async function correctScroll(page: TodayPageInstance, epoch = pageEpoch): Promise<void> {
-  if (epoch !== pageEpoch || pendingTarget === null || correctingScroll) {
+async function correctScroll(
+  page: TodayPageInstance,
+  epoch = pageEpoch,
+  windowEpoch = readingEpoch,
+): Promise<void> {
+  if (
+    epoch !== pageEpoch ||
+    windowEpoch !== readingEpoch ||
+    pendingTarget === null ||
+    correctingScroll
+  ) {
     return;
   }
   const target = pendingTarget;
   correctingScroll = true;
   try {
     const measurement = await measureReader();
-    if (epoch !== pageEpoch) {
+    if (epoch !== pageEpoch || windowEpoch !== readingEpoch) {
       return;
     }
     const nextScrollTop = scrollTopForTarget(measurement, target);
@@ -195,16 +213,20 @@ async function correctScroll(page: TodayPageInstance, epoch = pageEpoch): Promis
       page.setData({ scrollTop: nextScrollTop });
     }
   } catch {
-    pendingTarget = null;
+    if (epoch === pageEpoch && windowEpoch === readingEpoch) {
+      pendingTarget = null;
+    }
   } finally {
-    correctingScroll = false;
+    if (windowEpoch === readingEpoch) {
+      correctingScroll = false;
+    }
   }
 }
 
 async function bootstrap(page: TodayPageInstance): Promise<void> {
   const epoch = ++pageEpoch;
   stopPolling();
-  pendingTarget = null;
+  prepareReadingWindow();
   mediaObserver?.disconnect();
   mediaObserver = null;
   mediaController.setApi(null);
@@ -256,6 +278,8 @@ async function restartWithSession(
   session: SessionResponse,
 ): Promise<void> {
   source.syncSession(session);
+  prepareReadingWindow();
+  mediaController.setApi(source.mediaApi());
   const loading = source.start(session, beijingDay());
   await applyView(page, source.getState());
   const state = await loading;
@@ -278,6 +302,7 @@ async function syncReaderSession(
   const session = opened.value;
   const action = source.syncSession(session);
   const current = source.getState();
+  if (action === 'renewed') mediaController.renewSession(source.mediaApi());
   if (action === 'account') {
     currentDay = '';
     scrolledPastHeader = false;
@@ -372,11 +397,9 @@ function resetPageState(): void {
   polling = false;
   currentDay = '';
   scrolledPastHeader = false;
-  lastScrollNonce = 0;
-  pendingTarget = null;
-  correctingScroll = false;
   currentScrollTop = 0;
   pageEpoch += 1;
+  prepareReadingWindow();
   stopPolling();
 }
 

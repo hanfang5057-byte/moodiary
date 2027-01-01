@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { Entry } from '../../../shared/contracts/journal.js';
 import type { Media } from '../../../shared/contracts/media.js';
 import type { TodayState } from '../../reader/model.js';
+import type { EntryMediaView } from '../../reader/media.js';
 import { createApiClient } from '../../api-client.js';
 import { openSession } from '../../auth.js';
 
@@ -19,6 +20,7 @@ interface TodayPageData {
   scrollHeight: number;
   scrollTop: number;
   scrollIntoView: string;
+  entryViews: EntryMediaView[];
 }
 
 interface TodayContext {
@@ -296,6 +298,57 @@ function makeContext(): TodayContext {
       }
       callback?.();
     },
+  };
+}
+
+function applyViewPatches(context: TodayContext): void {
+  context.setData = (patch, callback) => {
+    const rest: Record<string, unknown> = {};
+    const nextViews = [...context.data.entryViews];
+    let changed = false;
+    for (const [key, value] of Object.entries(patch)) {
+      const match = /^entryViews\[(\d+)\]\.(images|others)\[(\d+)\]$/.exec(key);
+      if (match === null) {
+        rest[key] = value;
+        continue;
+      }
+      const viewIndex = Number(match[1]);
+      const bucket = match[2];
+      const itemIndex = Number(match[3]);
+      const view = nextViews[viewIndex];
+      if (view === undefined) continue;
+      if (bucket === 'images') {
+        const item = view.images[itemIndex];
+        if (item === undefined) continue;
+        const updated = Object.assign({}, item, value);
+        nextViews[viewIndex] = {
+          ...view,
+          images: view.images.map((candidate, index) =>
+            index === itemIndex ? updated : candidate,
+          ),
+          allMedia: view.allMedia.map((candidate) =>
+            candidate.id === item.id ? Object.assign({}, candidate, value) : candidate,
+          ),
+        };
+      } else {
+        const item = view.others[itemIndex];
+        if (item === undefined) continue;
+        const updated = Object.assign({}, item, value);
+        nextViews[viewIndex] = {
+          ...view,
+          others: view.others.map((candidate, index) =>
+            index === itemIndex ? updated : candidate,
+          ),
+          allMedia: view.allMedia.map((candidate) =>
+            candidate.id === item.id ? Object.assign({}, candidate, value) : candidate,
+          ),
+        };
+      }
+      changed = true;
+    }
+    Object.assign(context.data, rest);
+    if (changed) context.data.entryViews = nextViews;
+    callback?.();
   };
 }
 
@@ -1536,4 +1589,449 @@ it('restarts a loading day when the session is renewed on another page', async (
   expect(c.data.view.entries.map((item) => item.entryId)).toStrictEqual(['new']);
   await page.onUnload.call(c);
   activeContext = null;
+});
+
+it('restores media api and uses the renewed session after blocked recovery', async () => {
+  if (!page) throw new Error('missing page');
+  const t1 = { ...sessionResponse, expiresAt: '2026-12-28T06:00:20.000Z' };
+  const t2 = { ...sessionResponse, token: 'restored-token' };
+  const image: Media = {
+    id: 'img-1',
+    kind: 'image',
+    name: 'a.jpg',
+    mime: 'image/jpeg',
+    bytes: 100,
+    hasThumb: false,
+    width: 100,
+    height: 100,
+  };
+  const file: Media = {
+    id: 'pdf-1',
+    kind: 'file',
+    name: 'a.pdf',
+    mime: 'application/pdf',
+    bytes: 2048,
+    hasThumb: false,
+  };
+  const audio: Media = {
+    id: 'audio-1',
+    kind: 'audio',
+    name: 'a.m4a',
+    mime: 'audio/mp4',
+    bytes: 300,
+    hasThumb: false,
+    durationMs: 1000,
+  };
+  const video: Media = {
+    id: 'video-1',
+    kind: 'video',
+    name: 'a.mp4',
+    mime: 'video/mp4',
+    bytes: 200,
+    hasThumb: false,
+    width: 100,
+    height: 100,
+    durationMs: 1000,
+  };
+  const mediaEntries = [
+    { ...entry('img-entry'), media: [image] },
+    { ...entry('doc-entry'), media: [file] },
+    { ...entry('aud-entry'), media: [audio] },
+    { ...entry('vid-entry'), media: [video] },
+  ];
+  const files: Record<string, { mime: string; bytes: number; path: string }> = {
+    [image.id]: { mime: image.mime, bytes: image.bytes, path: '/tmp/img' },
+    [file.id]: { mime: file.mime, bytes: file.bytes, path: '/tmp/pdf' },
+    [audio.id]: { mime: audio.mime, bytes: audio.bytes, path: '/tmp/audio' },
+    [video.id]: { mime: video.mime, bytes: video.bytes, path: '/tmp/video' },
+  };
+  const sizes = new Map(Object.values(files).map((item) => [item.path, item.bytes]));
+  const downloads: Array<{ url: string; header: Record<string, string> }> = [];
+  const opened: Array<{ filePath: string; fileType?: string; showMenu?: boolean }> = [];
+  const previews: unknown[] = [];
+  let audioContext: { src: string } | null = null;
+  vi.stubGlobal('wx', {
+    ...fakeWx,
+    downloadFile(options: {
+      url: string;
+      header: Record<string, string>;
+      success(result: { statusCode: number; tempFilePath: string; errMsg: string }): void;
+      fail(result: { errMsg: string }): void;
+    }) {
+      downloads.push({ url: options.url, header: options.header });
+      const id = new URL(options.url).searchParams.get('id') ?? '';
+      const info = files[id];
+      const task = {
+        onHeadersReceived(callback: (result: { header: Record<string, unknown> }) => void) {
+          if (info === undefined) {
+            options.fail({ errMsg: 'missing media' });
+            return task;
+          }
+          callback({
+            header: { 'Content-Type': info.mime, 'Content-Length': String(info.bytes) },
+          });
+          options.success({ statusCode: 200, tempFilePath: info.path, errMsg: 'ok' });
+          return task;
+        },
+      };
+      return task;
+    },
+    getFileSystemManager() {
+      return {
+        unlinkSync(_path: string) {},
+        statSync(path: string) {
+          return { size: sizes.get(path) ?? 0 };
+        },
+      };
+    },
+    openDocument(options: { filePath: string; fileType?: string; showMenu?: boolean }) {
+      opened.push({
+        filePath: options.filePath,
+        ...(options.fileType === undefined ? {} : { fileType: options.fileType }),
+        ...(options.showMenu === undefined ? {} : { showMenu: options.showMenu }),
+      });
+    },
+    previewMedia(options: unknown) {
+      previews.push(options);
+    },
+    createInnerAudioContext() {
+      const context = {
+        autoplay: false,
+        src: '',
+        playbackRate: 1,
+        currentTime: 0,
+        duration: 1,
+        paused: true,
+        play() {},
+        pause() {},
+        stop() {},
+        destroy() {},
+        seek() {},
+        onTimeUpdate() {},
+        onCanplay() {},
+        onEnded() {},
+        onError() {},
+        onPlay() {},
+        onPause() {},
+      };
+      audioContext = context;
+      return context;
+    },
+  });
+  try {
+    sessionReply = (options) => options.success({ statusCode: 200, data: t1 });
+    dayReply = (options) => options.success({ statusCode: 200, data: dayResponse(mediaEntries) });
+    const c = makeContext();
+    activeContext = c;
+    applyViewPatches(c);
+    const loading = page.onLoad.call(c);
+    await page.onShow.call(c);
+    await loading;
+    expect(c.data.view.phase).toBe('ready');
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T06:01:00Z'));
+    sessionReply = (options) => options.fail({ errMsg: 'offline' });
+    await page.onShow.call(c);
+    expect(c.data.view).toMatchObject({ phase: 'blocked', authExpired: true });
+    sessionReply = (options) => options.success({ statusCode: 200, data: t2 });
+    const other = createApiClient({ baseUrl: 'https://api.example.test' });
+    expect(await openSession(other, true)).toStrictEqual({ ok: true, value: t2 });
+    const sessions = requests.filter((request) => request.url.endsWith('/api/v1/session')).length;
+    await page.onShow.call(c);
+    expect(c.data.view.phase).toBe('ready');
+    expect(requests.filter((request) => request.url.endsWith('/api/v1/session'))).toHaveLength(
+      sessions,
+    );
+    if (observerCallback === null) throw new Error('media observer missing');
+    observerCallback({ id: 'entry-img-entry' });
+    await flush();
+    expect(downloads[0]?.header.Authorization).toBe('Bearer restored-token');
+    expect(c.data.entryViews[0]?.images[0]).toMatchObject({
+      id: image.id,
+      phase: 'ready',
+      src: '/tmp/img',
+    });
+    await page.onMediaOpen.call(c, {
+      currentTarget: { dataset: { entryId: 'doc-entry', mediaId: file.id } },
+    });
+    expect(downloads[1]?.header.Authorization).toBe('Bearer restored-token');
+    expect(opened).toStrictEqual([{ filePath: '/tmp/pdf', fileType: 'pdf', showMenu: true }]);
+    await page.onAudioToggle.call(c, { currentTarget: { dataset: { mediaId: audio.id } } });
+    expect(downloads[2]?.header.Authorization).toBe('Bearer restored-token');
+    expect(audioContext).toMatchObject({ src: '/tmp/audio' });
+    await page.onMediaOpen.call(c, {
+      currentTarget: { dataset: { entryId: 'vid-entry', mediaId: video.id } },
+    });
+    expect(downloads[3]?.header.Authorization).toBe('Bearer restored-token');
+    expect(previews).toMatchObject([
+      { sources: [{ url: '/tmp/video', type: 'video' }], current: 0 },
+    ]);
+  } finally {
+    vi.stubGlobal('wx', fakeWx);
+    activeContext = null;
+  }
+});
+
+it('reloads media with the renewed session and ignores old-token 401', async () => {
+  if (!page) throw new Error('missing page');
+  const t1 = { ...sessionResponse, expiresAt: '2026-12-28T06:00:20.000Z' };
+  const t2 = { ...sessionResponse, token: 'renewed-token' };
+  const image: Media = {
+    id: 'img-1',
+    kind: 'image',
+    name: 'a.jpg',
+    mime: 'image/jpeg',
+    bytes: 100,
+    hasThumb: false,
+    width: 100,
+    height: 100,
+  };
+  const downloads: Array<{
+    url: string;
+    header: Record<string, string>;
+    respond(status: number): void;
+  }> = [];
+  const sizes = new Map([['/tmp/img-1', 100]]);
+  vi.stubGlobal('wx', {
+    ...fakeWx,
+    downloadFile(options: {
+      url: string;
+      header: Record<string, string>;
+      success(result: { statusCode: number; tempFilePath: string; errMsg: string }): void;
+      fail(result: { errMsg: string }): void;
+    }) {
+      const state: { headers?: (result: { header: Record<string, unknown> }) => void } = {};
+      downloads.push({
+        url: options.url,
+        header: options.header,
+        respond(status: number) {
+          if (status === 200) {
+            state.headers?.({
+              header: { 'Content-Type': 'image/jpeg', 'Content-Length': '100' },
+            });
+            options.success({ statusCode: 200, tempFilePath: '/tmp/img-1', errMsg: 'ok' });
+            return;
+          }
+          options.success({ statusCode: status, tempFilePath: '/tmp/error', errMsg: 'error' });
+        },
+      });
+      const task = {
+        onHeadersReceived(callback: (result: { header: Record<string, unknown> }) => void) {
+          state.headers = callback;
+          return task;
+        },
+      };
+      return task;
+    },
+    getFileSystemManager() {
+      return {
+        unlinkSync(_path: string) {},
+        statSync(path: string) {
+          return { size: sizes.get(path) ?? 0 };
+        },
+      };
+    },
+  });
+  try {
+    sessionReply = (options) => options.success({ statusCode: 200, data: t1 });
+    dayReply = (options) =>
+      options.success({
+        statusCode: 200,
+        data: dayResponse([{ ...entry('img-entry'), media: [image] }]),
+      });
+    const c = makeContext();
+    activeContext = c;
+    applyViewPatches(c);
+    const loading = page.onLoad.call(c);
+    await page.onShow.call(c);
+    await loading;
+    if (observerCallback === null) throw new Error('media observer missing');
+    observerCallback({ id: 'entry-img-entry' });
+    await flush();
+    expect(downloads).toHaveLength(1);
+    expect(downloads[0]?.header.Authorization).toBe('Bearer reader-token');
+    const oldDownload = downloads[0];
+    if (oldDownload === undefined) throw new Error('old media request missing');
+
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T06:01:00Z'));
+    sessionReply = (options) => options.success({ statusCode: 200, data: t2 });
+    const other = createApiClient({ baseUrl: 'https://api.example.test' });
+    await openSession(other, true);
+    await page.onShow.call(c);
+    expect(c.data.entryViews[0]?.images[0]).toMatchObject({ id: image.id, phase: 'idle' });
+    if (observerCallback === null) throw new Error('renewed media observer missing');
+    observerCallback({ id: 'entry-img-entry' });
+    await flush();
+    expect(downloads).toHaveLength(2);
+    expect(downloads[1]?.header.Authorization).toBe('Bearer renewed-token');
+    const newDownload = downloads[1];
+    if (newDownload === undefined) throw new Error('new media request missing');
+    oldDownload.respond(401);
+    await flush();
+    expect(c.data.entryViews[0]?.images[0]).toMatchObject({
+      id: image.id,
+      phase: 'loading',
+      error: '',
+    });
+    expect(c.data.view).toMatchObject({ phase: 'ready', authExpired: false });
+    newDownload.respond(200);
+    await flush();
+    expect(c.data.entryViews[0]?.images[0]).toMatchObject({
+      id: image.id,
+      phase: 'ready',
+      src: '/tmp/img-1',
+    });
+  } finally {
+    vi.stubGlobal('wx', fakeWx);
+    activeContext = null;
+  }
+});
+
+it('restores the saved reading anchor across repeated same-account rebuilds', async () => {
+  if (!page) throw new Error('missing page');
+  const t1 = { ...sessionResponse, expiresAt: '2026-12-28T06:00:20.000Z' };
+  const t2 = {
+    ...sessionResponse,
+    token: 't2-token',
+    expiresAt: '2026-12-28T06:02:20.000Z',
+  };
+  const t3 = { ...sessionResponse, token: 't3-token' };
+  sessionReply = (options) => options.success({ statusCode: 200, data: t1 });
+  storage.set(`little-days.reader-position.${accountKey}.2026-12-28`, {
+    entryId: 'e2',
+    offset: 24,
+  });
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 200, bottom: 300 }],
+  };
+  const anchored: string[] = [];
+  dayReply = (options, body) => {
+    if (body.anchorId !== undefined) anchored.push(body.anchorId);
+    options.success({ statusCode: 200, data: dayResponse([entry('e2'), entry('e3')]) });
+  };
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  expect(c.data.scrollIntoView).toBe('entry-e2');
+  expect(c.data.scrollTop).toBe(176);
+  expect(anchored).toStrictEqual(['e2']);
+
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T06:01:00Z'));
+  sessionReply = (options) => options.fail({ errMsg: 'offline' });
+  await page.onShow.call(c);
+  expect(c.data.view).toMatchObject({ phase: 'blocked', authExpired: true });
+  sessionReply = (options) => options.success({ statusCode: 200, data: t2 });
+  const other = createApiClient({ baseUrl: 'https://api.example.test' });
+  await openSession(other, true);
+  const sessions = requests.filter((request) => request.url.endsWith('/api/v1/session')).length;
+  c.data.scrollIntoView = '';
+  c.data.scrollTop = 0;
+  await page.onShow.call(c);
+  expect(c.data.view.phase).toBe('ready');
+  expect(requests.filter((request) => request.url.endsWith('/api/v1/session'))).toHaveLength(
+    sessions,
+  );
+  expect(c.data.scrollIntoView).toBe('entry-e2');
+  expect(c.data.scrollTop).toBe(176);
+  expect(anchored).toStrictEqual(['e2', 'e2']);
+
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T06:03:00Z'));
+  sessionReply = (options) => options.fail({ errMsg: 'offline' });
+  await page.onShow.call(c);
+  expect(c.data.view).toMatchObject({ phase: 'blocked', authExpired: true });
+  sessionReply = (options) => options.success({ statusCode: 200, data: t3 });
+  const another = createApiClient({ baseUrl: 'https://api.example.test' });
+  await openSession(another, true);
+  const laterSessions = requests.filter((request) =>
+    request.url.endsWith('/api/v1/session'),
+  ).length;
+  c.data.scrollIntoView = '';
+  c.data.scrollTop = 0;
+  await page.onShow.call(c);
+  expect(c.data.view.phase).toBe('ready');
+  expect(requests.filter((request) => request.url.endsWith('/api/v1/session'))).toHaveLength(
+    laterSessions,
+  );
+  expect(c.data.scrollIntoView).toBe('entry-e2');
+  expect(c.data.scrollTop).toBe(176);
+  expect(anchored).toStrictEqual(['e2', 'e2', 'e2']);
+  await page.onUnload.call(c);
+  activeContext = null;
+});
+
+it('restores the saved reading anchor when retry rebuilds after blocked', async () => {
+  if (!page) throw new Error('missing page');
+  const t1 = { ...sessionResponse, expiresAt: '2026-12-28T06:00:20.000Z' };
+  const t2 = { ...sessionResponse, token: 't2-token' };
+  sessionReply = (options) => options.success({ statusCode: 200, data: t1 });
+  storage.set(`little-days.reader-position.${accountKey}.2026-12-28`, {
+    entryId: 'e2',
+    offset: 24,
+  });
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 200, bottom: 300 }],
+  };
+  const anchored: string[] = [];
+  dayReply = (options, body) => {
+    if (body.anchorId !== undefined) anchored.push(body.anchorId);
+    options.success({ statusCode: 200, data: dayResponse([entry('e2'), entry('e3')]) });
+  };
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  expect(c.data.scrollIntoView).toBe('entry-e2');
+  expect(c.data.scrollTop).toBe(176);
+
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T06:01:00Z'));
+  sessionReply = (options) => options.fail({ errMsg: 'offline' });
+  await page.onShow.call(c);
+  expect(c.data.view).toMatchObject({ phase: 'blocked', authExpired: true });
+  sessionReply = (options) => options.success({ statusCode: 200, data: t2 });
+  const other = createApiClient({ baseUrl: 'https://api.example.test' });
+  await openSession(other, true);
+  const sessions = requests.filter((request) => request.url.endsWith('/api/v1/session')).length;
+  c.data.scrollIntoView = '';
+  c.data.scrollTop = 0;
+  await page.onRetry.call(c);
+  expect(c.data.view.phase).toBe('ready');
+  expect(requests.filter((request) => request.url.endsWith('/api/v1/session'))).toHaveLength(
+    sessions,
+  );
+  expect(anchored).toStrictEqual(['e2', 'e2']);
+  expect(c.data.scrollIntoView).toBe('entry-e2');
+  expect(c.data.scrollTop).toBe(176);
+  await page.onUnload.call(c);
+  activeContext = null;
+});
+
+it('ignores a rejected scroll measurement after the page unloads', async () => {
+  if (!page) throw new Error('missing page');
+  storage.set(`little-days.reader-position.${accountKey}.2026-12-28`, {
+    entryId: 'e2',
+    offset: 24,
+  });
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 200, bottom: 300 }],
+  };
+  dayReply = (options) =>
+    options.success({ statusCode: 200, data: dayResponse([entry('e2'), entry('e3')]) });
+  deferNextQuery = true;
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await flush();
+  await flush();
+  await flush();
+  if (deferredQueryCallback === null) throw new Error('measurement was not deferred');
+  await page.onUnload.call(c);
+  activeContext = null;
+  deferredQueryCallback(null);
+  await loading;
+  expect(c.data.view.phase).toBe('ready');
 });

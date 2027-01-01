@@ -98,6 +98,7 @@ function makeApi() {
       state.token = token;
     },
     createSession: (_input: SessionRequest) => Promise.resolve(ok(session)),
+    downloadMedia: () => Promise.resolve(fail('UNAVAILABLE')),
     readAccount() {
       state.accountCalls += 1;
       return state.account();

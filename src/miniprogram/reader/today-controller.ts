@@ -11,6 +11,7 @@ import type {
 } from '../../shared/contracts/reading.js';
 import type { ApiFailure, ApiResult } from '../api-client.js';
 import { openSession } from '../auth.js';
+import type { MediaApi } from './media.js';
 import {
   applyChanges,
   applyNewer,
@@ -32,7 +33,7 @@ import type { PositionStore } from './position.js';
 
 export const TODAY_PAGE_SIZE = 20;
 
-export interface TodayApi {
+export interface TodayApi extends MediaApi {
   setToken(token: string): void;
   createSession(input: SessionRequest): Promise<ApiResult<SessionResponse>>;
   readAccount(): Promise<ApiResult<AccountResponse>>;
@@ -63,6 +64,10 @@ export class TodayController {
 
   refreshReaderSession(): Promise<ApiResult<SessionResponse>> {
     return openSession(this.deps.api, true);
+  }
+
+  mediaApi(): MediaApi {
+    return this.deps.api;
   }
 
   private commit(next: TodayState): TodayState {
