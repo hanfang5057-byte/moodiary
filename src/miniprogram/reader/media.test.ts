@@ -278,9 +278,9 @@ it('formats sizes, times, widths and speed cycles', () => {
   expect(videoDisplayHeight(100, 400, 300)).toBe(300);
   expect(videoDisplayHeight(1000, 100, 300)).toBe(160);
   expect(mediaGridColumns(2)).toBe(2);
-  expect(mediaGridColumns(3)).toBe(3);
-  expect(mediaGridTileHeight(2, 302)).toBe(148);
-  expect(mediaGridTileHeight(3, 324)).toBe(104);
+  expect(mediaGridColumns(3)).toBe(2);
+  expect(mediaGridTileHeight(2, 302)).toBe(114);
+  expect(mediaGridTileHeight(3, 324)).toBe(122);
   expect(mediaContentWidth(390)).toBe(324);
   expect(mediaContentWidth(100)).toBe(120);
   expect(mediaStatusText(IDLE_MEDIA_STATE)).toBe('');
@@ -405,7 +405,7 @@ it('builds media and entry views with placeholders, grids and overlays', () => {
     src: '/tmp/a',
     sizeText: '100 B',
     durationSec: 1,
-    speedLabel: '1x',
+    speedLabel: '1.0×',
   });
   const videoView = toMediaItemView(
     video,
@@ -467,14 +467,14 @@ it('builds media and entry views with placeholders, grids and overlays', () => {
     controller,
     300,
   );
-  expect(three.images.map((tile) => tile.overlay)).toStrictEqual(['', '', '']);
+  expect(three.images.map((tile) => tile.overlay)).toStrictEqual(['', '+ 1']);
   const four = toEntryMediaView(
     { ...emptyEntry, media: [makeImage('a'), makeImage('b'), makeImage('c'), makeImage('d')] },
     controller,
     300,
   );
-  expect(four.images.map((tile) => tile.overlay)).toStrictEqual(['', '', '+1']);
-  expect(four.images).toHaveLength(3);
+  expect(four.images.map((tile) => tile.overlay)).toStrictEqual(['', '+ 2']);
+  expect(four.images).toHaveLength(2);
   expect(four.allMedia).toHaveLength(4);
 });
 
@@ -495,7 +495,7 @@ it('updates one media view with runtime progress and derived duration', () => {
     durationText: '00:04',
     currentSec: 1,
     timeText: '00:01',
-    speedLabel: '1.25x',
+    speedLabel: '1.25×',
   });
   const same = applyMediaState(base, { ...IDLE_MEDIA_STATE, phase: 'error', error: 'failed' });
   expect(same).toMatchObject({

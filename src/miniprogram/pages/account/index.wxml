@@ -1,8 +1,48 @@
-<page-shell title="我的"><scroll-view scroll-y type="list" style="height:{{height}}px">
-<view class="paper" style="min-height:{{height-53}}px">
-<image class="rings" src="/assets/rings.png"/>
-<view class="row profile"><image src="/assets/avatar.png" style="width:64px;height:64px;margin-right:18px"/>
-<view wx:if="{{name}}"><view class="name">{{name}}</view><text class="message">已记录 {{count}} 天</text></view></view>
-<view wx:if="{{error}}" class="link" bindtap="onShow">{{error}} 重试</view>
-<view class="heading">如何记录日记</view><view class="message">对小微说「帮我记一下」，再说说今天发生的事。你可以在「回忆」里按日期或关键词查找日记。</view>
-</view></scroll-view></page-shell>
+<page-shell title="我的">
+ <scroll-view scroll-y type="list" style="height:{{height}}px" show-scrollbar="{{false}}">
+  <view class="paper account-paper" style="min-height:{{height-53}}px">
+   <image class="rings" src="/assets/rings.png"/>
+   <view class="profile-header">
+    <image class="profile-art" mode="aspectFill" src="/assets/account-art.png"/>
+    <image class="profile-avatar" src="/assets/avatar.png"/>
+    <view class="profile-info">
+     <view class="name">{{name || '微信用户'}}</view>
+     <text class="profile-count">已记录 {{count}} 天</text>
+    </view>
+   </view>
+   <view class="section-label">阅读与记录</view>
+   <navigator class="menu-row" url="/pages/preferences/index">
+    <image class="menu-icon" src="/assets/icon-pref.png"/>
+    <text class="menu-label">阅读偏好</text>
+    <text class="menu-value">{{fontLabel}}</text>
+    <image class="menu-chevron" src="/assets/menu-chevron.png"/>
+   </navigator>
+   <view class="menu-divider"/>
+   <navigator class="menu-row" url="/pages/info/index?type=guide">
+    <image class="menu-icon" src="/assets/icon-guide.png"/>
+    <text class="menu-label">如何用小微记日记</text>
+    <image class="menu-chevron" src="/assets/menu-chevron.png"/>
+   </navigator>
+   <view class="group-divider"/>
+   <view class="section-label other-label">其他</view>
+   <navigator class="menu-row" url="/pages/info/index?type=privacy">
+    <image class="menu-icon" src="/assets/icon-privacy.png"/>
+    <text class="menu-label">隐私与数据</text>
+    <image class="menu-chevron" src="/assets/menu-chevron.png"/>
+   </navigator>
+   <view class="menu-divider"/>
+   <navigator class="menu-row" url="/pages/info/index?type=help">
+    <image class="menu-icon" src="/assets/icon-help.png"/>
+    <text class="menu-label">帮助与反馈</text>
+    <image class="menu-chevron" src="/assets/menu-chevron.png"/>
+   </navigator>
+   <view class="menu-divider"/>
+   <navigator class="menu-row" url="/pages/info/index?type=about">
+    <image class="menu-icon" src="/assets/icon-about.png"/>
+    <text class="menu-label">关于说一句日记</text>
+    <image class="menu-chevron" src="/assets/menu-chevron.png"/>
+   </navigator>
+   <view wx:if="{{error}}" class="link" bindtap="onShow">{{error}} 重试</view>
+  </view>
+ </scroll-view>
+</page-shell>

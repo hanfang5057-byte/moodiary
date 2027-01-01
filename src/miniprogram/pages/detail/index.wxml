@@ -9,7 +9,12 @@
 <view wx:for="{{entryViews}}" wx:key="entryId" id="entry-{{item.entryId}}" class="entry {{anchor===item.entryId?'target':''}}"><template is="entry" data="{{item,textStyle}}"/></view>
 <view wx:if="{{busy&&!view.entries.length}}" class="placeholder"><template is="loading"/></view>
 <template wx:elif="{{error&&day}}" is="error" data="{{title:'日记加载失败',message:error}}"/>
-<view wx:elif="{{!view.entries.length}}" class="state"><view class="heading">这篇日记已不可用</view><navigator class="action" open-type="switchTab" url="/pages/memories/index">返回日历</navigator></view>
+<view wx:elif="{{!view.entries.length}}" class="state unavailable-state">
+ <view class="state-icon"><image class="state-icon-glyph" src="/assets/search-error.png"/></view>
+ <view class="heading">这篇日记已不可用</view>
+ <view class="message">记录可能已变更，请回到日历查看。</view>
+ <navigator class="action action-wide" open-type="switchTab" url="/pages/memories/index">返回日历</navigator>
+</view>
 <view wx:elif="{{view.after}}" class="link" bindtap="newer">继续阅读</view>
 <view wx:else class="finish">—— · ——</view>
 <navigator wx:if="{{anchor}}" open-type="navigateBack" class="link">返回搜索结果</navigator>

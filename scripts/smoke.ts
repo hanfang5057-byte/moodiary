@@ -71,6 +71,8 @@ assert.deepEqual(pages, [
   'pages/account/index',
   'pages/search/index',
   'pages/detail/index',
+  'pages/preferences/index',
+  'pages/info/index',
 ]);
 assert.deepEqual(
   appConfig.agent.skills.map((skill) => skill.path),

@@ -5,7 +5,6 @@ import { openSession } from '../../auth.js';
 import { createApiClient } from '../../api-client.js';
 import type { SessionResponse } from '../../../shared/contracts/identity.js';
 import { readPageShellLayout } from '../../layout.js';
-import { buildReaderTextStyle, FONT_PRESETS } from '../../theme.js';
 import { measureReader, scrollTopForTarget } from '../../reader/measure.js';
 import {
   blockedState,
@@ -33,6 +32,11 @@ import {
   type EntryMediaView,
   type MediaVisibilityObserver,
 } from '../../reader/media.js';
+import {
+  DEFAULT_READER_PREFERENCES,
+  readerTextStyle,
+  wxPreferenceStore,
+} from '../../reader/preferences.js';
 
 const MIN_READER_HEIGHT = 160;
 const NOTEBOOK_VERTICAL_INSET = 53;
@@ -223,6 +227,17 @@ async function correctScroll(
   }
 }
 
+async function applyStoredPreferences(page: TodayPageInstance, accountKey: string): Promise<void> {
+  const textStyle = readerTextStyle(wxPreferenceStore.read(accountKey));
+  if (textStyle === page.data.textStyle) return;
+  const position = page.data.view.phase === 'ready' ? await capturePosition() : null;
+  page.setData({ textStyle });
+  if (position !== null) {
+    await nextTick();
+    await scrollToTarget(page, { entryId: position.entryId, offset: position.offset });
+  }
+}
+
 async function bootstrap(page: TodayPageInstance): Promise<void> {
   const epoch = ++pageEpoch;
   stopPolling();
@@ -251,6 +266,7 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
   }
   const session = opened.value;
   mediaController.setApi(api);
+  await applyStoredPreferences(page, session.accountKey);
   const source = new TodayController({
     api,
     positions: wxPositionStore,
@@ -278,6 +294,7 @@ async function restartWithSession(
   session: SessionResponse,
 ): Promise<void> {
   source.syncSession(session);
+  await applyStoredPreferences(page, session.accountKey);
   prepareReadingWindow();
   mediaController.setApi(source.mediaApi());
   const loading = source.start(session, beijingDay());
@@ -300,6 +317,7 @@ async function syncReaderSession(
     return false;
   }
   const session = opened.value;
+  await applyStoredPreferences(page, session.accountKey);
   const action = source.syncSession(session);
   const current = source.getState();
   if (action === 'renewed') mediaController.renewSession(source.mediaApi());
@@ -409,11 +427,7 @@ Page({
     navTitle: '今天',
     dayHeading: '',
     label: null as ReturnType<typeof dateLabel> | null,
-    textStyle: buildReaderTextStyle(
-      FONT_PRESETS.standard.fontSize,
-      FONT_PRESETS.standard.lineHeight,
-      true,
-    ),
+    textStyle: readerTextStyle(DEFAULT_READER_PREFERENCES),
     scrollHeight: 0,
     readerHeight: 0,
     scrollTop: 0,

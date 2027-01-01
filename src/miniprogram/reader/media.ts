@@ -79,6 +79,10 @@ export function mediaSpeedAfter(speed: number): number {
   return 1;
 }
 
+export function formatMediaSpeed(speed: number): string {
+  return (Number.isInteger(speed) ? speed.toFixed(1) : String(speed)) + '×';
+}
+
 const MAX_IMAGE_DISPLAY_HEIGHT = 1600;
 
 export function imageDisplayHeight(width: number, height: number, contentWidth: number): number {
@@ -91,13 +95,13 @@ export function videoDisplayHeight(width: number, height: number, contentWidth: 
   return Math.max(160, Math.min(300, raw));
 }
 
-export function mediaGridColumns(count: number): number {
-  return count === 2 ? 2 : 3;
+export function mediaGridColumns(_count: number): number {
+  return 2;
 }
 
-export function mediaGridTileHeight(count: number, contentWidth: number): number {
-  const columns = mediaGridColumns(count);
-  return Math.floor((contentWidth - (columns - 1) * 6) / columns);
+export function mediaGridTileHeight(_count: number, contentWidth: number): number {
+  const width = Math.max(1, Math.floor((contentWidth - 8) / 2));
+  return Math.max(80, Math.round((width * 122) / 158));
 }
 
 export interface MediaItemView {
@@ -117,6 +121,8 @@ export interface MediaItemView {
   readonly sizeText: string;
   readonly playing: boolean;
   readonly speedLabel: string;
+  readonly progressPercent: number;
+  readonly waveformWidth: number;
   readonly statusText: string;
 }
 
@@ -145,6 +151,7 @@ export function toMediaItemView(
   const durationMs = mediaDurationMs(media, state);
   const durationSec = Math.max(1, Math.ceil(durationMs / 1000));
   const currentSec = Math.max(0, Math.min(durationSec, Math.floor(state.currentMs / 1000)));
+  const progressPercent = Math.max(0, Math.min(100, Math.round((currentSec / durationSec) * 100)));
   const height =
     media.kind === 'video'
       ? videoDisplayHeight(media.width, media.height, contentWidth)
@@ -167,7 +174,9 @@ export function toMediaItemView(
     timeText: formatMediaTime(state.currentMs),
     sizeText: formatMediaSize(media.bytes),
     playing: state.playing,
-    speedLabel: `${state.speed}x`,
+    speedLabel: formatMediaSpeed(state.speed),
+    progressPercent,
+    waveformWidth: Math.max(120, contentWidth - 112),
     statusText: mediaStatusText(state),
   };
 }
@@ -188,11 +197,11 @@ export function toEntryMediaView(
       : imageItems.length === 1
         ? single.height
         : mediaGridTileHeight(imageItems.length, contentWidth);
-  const images = imageItems.slice(0, 3).map((item, index) => ({
+  const images = imageItems.slice(0, 2).map((item, index) => ({
     ...item,
     height: tileHeight,
-    overlay: index === 2 && imageItems.length > 3 ? `+${imageItems.length - 3}` : '',
-    marginRight: (index + 1) % mediaGridColumns(imageItems.length) === 0 ? 0 : 6,
+    overlay: index === 1 && imageItems.length > 2 ? `+ ${imageItems.length - 2}` : '',
+    marginRight: index === 0 ? 8 : 0,
   }));
   return {
     ...entry,
@@ -207,6 +216,7 @@ export function applyMediaState(view: MediaItemView, state: MediaRuntimeState): 
     state.durationMs > 0 ? Math.max(1, Math.ceil(state.durationMs / 1000)) : view.durationSec;
   const durationText = state.durationMs > 0 ? formatMediaTime(state.durationMs) : view.durationText;
   const currentSec = Math.max(0, Math.min(durationSec, Math.floor(state.currentMs / 1000)));
+  const progressPercent = Math.max(0, Math.min(100, Math.round((currentSec / durationSec) * 100)));
   return {
     ...view,
     phase: state.phase,
@@ -217,7 +227,8 @@ export function applyMediaState(view: MediaItemView, state: MediaRuntimeState): 
     currentSec,
     timeText: formatMediaTime(state.currentMs),
     playing: state.playing,
-    speedLabel: `${state.speed}x`,
+    speedLabel: formatMediaSpeed(state.speed),
+    progressPercent,
     statusText: mediaStatusText(state),
   };
 }

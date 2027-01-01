@@ -22,47 +22,86 @@
 <template name="entry">
  <view class="time">{{item.time === null ? '时间未记' : item.time}}</view>
  <view class="body" style="{{textStyle}}"><text wx:if="{{!item.parts}}">{{item.text}}</text><text wx:else><block wx:for="{{item.parts}}" wx:for-item="part" wx:key="index"><text class="{{part.hit?'mark':''}}">{{part.value}}</text></block></text></view>
- <view wx:if="{{item.images.length || item.others.length}}" class="entry-media">
+ <view wx:if="{{item.images && (item.images.length || item.others.length)}}" class="entry-media">
   <view wx:if="{{item.images.length === 1}}" class="media-single" bindtap="onMediaOpen" data-entry-id="{{item.entryId}}" data-media-id="{{item.images[0].id}}">
    <image wx:if="{{item.images[0].src}}" class="media-single-image" src="{{item.images[0].src}}" mode="aspectFill" style="height:{{item.images[0].height}}px"/>
    <view wx:else class="media-placeholder" style="height:{{item.images[0].height}}px"><text>{{item.images[0].statusText}}</text></view>
   </view>
   <view wx:elif="{{item.images.length > 1}}" class="media-grid">
-   <view wx:for="{{item.images}}" wx:for-item="tile" wx:key="id" class="media-tile" style="width:{{tile.height}}px;height:{{tile.height}}px;margin-right:{{tile.marginRight}}px" bindtap="onMediaOpen" data-entry-id="{{item.entryId}}" data-media-id="{{tile.id}}">
+   <view wx:for="{{item.images}}" wx:for-item="tile" wx:key="id" class="media-tile" style="height:{{tile.height}}px;margin-right:{{tile.marginRight}}px" bindtap="onMediaOpen" data-entry-id="{{item.entryId}}" data-media-id="{{tile.id}}">
     <image wx:if="{{tile.src}}" class="media-tile-image" src="{{tile.src}}" mode="aspectFill"/>
     <view wx:else class="media-tile-placeholder"><text>{{tile.statusText}}</text></view>
     <view wx:if="{{tile.overlay}}" class="media-more">{{tile.overlay}}</view>
    </view>
   </view>
   <block wx:for="{{item.others}}" wx:for-item="other" wx:key="id">
-   <view wx:if="{{other.kind === 'video'}}" class="media-video" style="height:{{other.height}}px" bindtap="onMediaOpen" data-entry-id="{{item.entryId}}" data-media-id="{{other.id}}">
-    <view class="media-video-play">▶</view>
-    <view class="media-video-meta">
-     <text class="media-video-name">{{other.name}}</text>
-     <text class="media-video-sub">{{other.statusText ? other.statusText : other.durationText}}</text>
+   <block wx:if="{{other.kind === 'video'}}">
+    <view wx:if="{{other.phase === 'loading'}}" class="media-video-state" style="height:{{other.height}}px">
+     <image class="spinner spinner-24" src="/assets/spinner-24.png"/>
+     <text class="media-state-title">视频加载中…</text>
     </view>
-   </view>
-   <view wx:elif="{{other.kind === 'audio'}}" class="media-audio">
-    <view class="media-audio-head">
-     <view class="media-audio-toggle" bindtap="onAudioToggle" data-media-id="{{other.id}}">{{other.playing ? '暂停' : '播放'}}</view>
-     <view class="media-audio-info">
-      <text class="media-audio-name">{{other.name}}</text>
+    <view wx:elif="{{other.phase === 'error' || other.phase === 'unavailable'}}" class="media-video-state" style="height:{{other.height}}px" bindtap="onMediaOpen" data-entry-id="{{item.entryId}}" data-media-id="{{other.id}}">
+     <image class="media-state-icon" src="/assets/video-retry.png"/>
+     <text class="media-state-title">视频暂时无法加载</text>
+     <text class="media-state-action">重试</text>
+    </view>
+    <view wx:else class="media-video" style="height:{{other.height}}px" bindtap="onMediaOpen" data-entry-id="{{item.entryId}}" data-media-id="{{other.id}}">
+     <image class="media-video-poster" src="/assets/video-poster.png" mode="aspectFill"/>
+     <image class="media-video-play" src="/assets/video-play.png"/>
+     <view class="media-video-duration">{{other.durationText}}</view>
+    </view>
+   </block>
+   <block wx:elif="{{other.kind === 'audio'}}">
+    <view wx:if="{{other.phase === 'loading'}}" class="media-audio-state">
+     <image class="spinner spinner-24" src="/assets/spinner-24.png"/>
+     <text class="media-audio-state-text">音频加载中…</text>
+    </view>
+    <view wx:elif="{{other.phase === 'error' || other.phase === 'unavailable'}}" class="media-audio-state" bindtap="onAudioToggle" data-media-id="{{other.id}}">
+     <image class="media-audio-state-icon" src="/assets/audio-muted.png"/>
+     <text class="media-audio-state-text">音频加载失败</text>
+     <text class="media-state-action">重试</text>
+    </view>
+    <view wx:else class="media-audio">
+     <image class="media-audio-play" src="{{other.playing ? '/assets/audio-pause.png' : '/assets/audio-play.png'}}" bindtap="onAudioToggle" data-media-id="{{other.id}}"/>
+     <view class="media-audio-wave" style="width:{{other.waveformWidth}}px">
+      <image class="media-audio-wave-base" src="/assets/waveform.png" style="width:{{other.waveformWidth}}px"/>
+      <view class="media-audio-wave-played" style="width:{{other.progressPercent}}%">
+       <image class="media-audio-wave-played-image" src="/assets/waveform-played.png" style="width:{{other.waveformWidth}}px"/>
+      </view>
+      <slider class="media-audio-slider" min="0" max="{{other.durationSec}}" step="1" value="{{other.currentSec}}" block-size="34" bindchange="onAudioSeek" data-media-id="{{other.id}}"/>
+     </view>
+     <view class="media-audio-meta">
       <text class="media-audio-time">{{other.timeText}} / {{other.durationText}}</text>
+      <text class="media-speed" bindtap="onAudioSpeed" data-media-id="{{other.id}}">{{other.speedLabel}}</text>
      </view>
     </view>
-    <slider class="media-audio-slider" min="0" max="{{other.durationSec}}" step="1" value="{{other.currentSec}}" block-size="14" activeColor="#446f59" backgroundColor="#e4e9e1" bindchange="onAudioSeek" data-media-id="{{other.id}}"/>
-    <view class="media-audio-foot">
-     <view class="media-speed" bindtap="onAudioSpeed" data-media-id="{{other.id}}">{{other.speedLabel}}</view>
-     <text class="media-hint">{{other.statusText}}</text>
+   </block>
+   <block wx:else>
+    <view wx:if="{{other.error || other.phase === 'error' || other.phase === 'unavailable'}}" class="media-file media-file-error" bindtap="onMediaOpen" data-entry-id="{{item.entryId}}" data-media-id="{{other.id}}">
+     <image class="media-file-error-icon" src="/assets/file-error.png"/>
+     <view class="media-file-info">
+      <text class="media-file-name">{{other.name}}</text>
+      <text class="media-file-meta">文件暂时无法打开</text>
+     </view>
+     <text class="media-state-action">重试</text>
     </view>
-   </view>
-   <view wx:else class="media-file" bindtap="onMediaOpen" data-entry-id="{{item.entryId}}" data-media-id="{{other.id}}">
-    <view class="media-file-badge">PDF</view>
-    <view class="media-file-info">
-     <text class="media-file-name">{{other.name}}</text>
-     <text class="media-file-meta">{{other.sizeText}} · {{other.statusText ? other.statusText : '点击打开'}}</text>
+    <view wx:elif="{{other.phase === 'loading'}}" class="media-file">
+     <view class="media-file-pdf"><image class="media-file-pdf-image" src="/assets/pdf-icon.png"/><text class="media-file-pdf-label">PDF</text></view>
+     <view class="media-file-info">
+      <text class="media-file-name">{{other.name}}</text>
+      <text class="media-file-meta">正在下载 · {{other.sizeText}}</text>
+     </view>
+     <image class="spinner spinner-24 media-file-spinner" src="/assets/spinner-24.png"/>
     </view>
-   </view>
+    <view wx:else class="media-file" bindtap="onMediaOpen" data-entry-id="{{item.entryId}}" data-media-id="{{other.id}}">
+     <view class="media-file-pdf"><image class="media-file-pdf-image" src="/assets/pdf-icon.png"/><text class="media-file-pdf-label">PDF</text></view>
+     <view class="media-file-info">
+      <text class="media-file-name">{{other.name}}</text>
+      <text class="media-file-meta">PDF · {{other.sizeText}}</text>
+     </view>
+     <image class="media-file-chevron" src="/assets/right.png"/>
+    </view>
+   </block>
   </block>
  </view>
 </template>

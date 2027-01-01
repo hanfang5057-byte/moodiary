@@ -9,14 +9,14 @@ import {
   pageState,
 } from '../../reader/history.js';
 import { dateLabel, beijingDay } from '../../reader/date.js';
-import { failureMessage } from '../../reader/model.js';
+import { failureMessage, formatDayHeading } from '../../reader/model.js';
 import { readPageShellLayout } from '../../layout.js';
 
 const stateOf = readerPageState();
 
 type MonthView = Pick<
   ReturnType<typeof clearedData>,
-  'cells' | 'day' | 'caption' | 'count' | 'time' | 'text'
+  'cells' | 'day' | 'caption' | 'dateText' | 'weekday' | 'count' | 'time' | 'text'
 >;
 const monthsOf = pageState(() => new Map<string, MonthView>());
 const MAX_MONTHS = 3;
@@ -30,6 +30,8 @@ function clearedData() {
     cells: [] as ReturnType<typeof grid>,
     day: '',
     caption: '',
+    dateText: '',
+    weekday: '',
     count: 0,
     time: '',
     text: '',
@@ -157,7 +159,15 @@ export const page = registerPage({
     );
   },
   showPreview(day: string, count: number, time: string, text: string) {
-    const view = { day, caption: caption(day), count, time, text };
+    const view = {
+      day,
+      caption: caption(day),
+      dateText: formatDayHeading(day),
+      weekday: dateLabel(day).weekday,
+      count,
+      time,
+      text,
+    };
     const months = monthsOf(this);
     months.delete(this.data.month);
     months.set(this.data.month, { ...view, cells: this.data.cells });
@@ -178,7 +188,16 @@ export const page = registerPage({
     const session = state.sessionEpoch;
     state.loaded = false;
     if (!preserve)
-      this.setData({ day, caption: caption(day), busy: true, error: '', text: '', count: 0 });
+      this.setData({
+        day,
+        caption: caption(day),
+        dateText: formatDayHeading(day),
+        weekday: dateLabel(day).weekday,
+        busy: true,
+        error: '',
+        text: '',
+        count: 0,
+      });
     let result = await (preview ?? connection.api.readDay({ day, limit: 1 }));
     let retried = false;
     for (;;) {

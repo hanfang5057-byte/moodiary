@@ -304,7 +304,7 @@ it('updates on foreground, refreshes the account and detects new records', async
   const failedChanges = await controller.checkChanges();
   expect(failedChanges).toMatchObject({
     pendingCount: 1,
-    changeError: '网络暂时不可用，请稍后重试。',
+    changeError: '请检查网络连接后重试。',
   });
   expect(failedChanges.pageError).toContain('网络');
   expect(failedChanges.entries.map((item) => item.entryId)).toStrictEqual(['e2', 'e3']);
@@ -419,7 +419,7 @@ it('keeps paging and refresh locks when a poll fails', async () => {
     loadingOlder: true,
     loadingNewer: true,
     refreshing: true,
-    changeError: '网络暂时不可用，请稍后重试。',
+    changeError: '请检查网络连接后重试。',
   });
   const requests = state.dayRequests.length;
   expect(await controller.loadOlder()).toBe(failed);
@@ -468,7 +468,7 @@ it('records and clears polling errors on an empty day without wiping page errors
   const failed = await controller.checkChanges();
   expect(failed).toMatchObject({
     phase: 'empty',
-    changeError: '网络暂时不可用，请稍后重试。',
+    changeError: '请检查网络连接后重试。',
   });
   state.changes = () => Promise.resolve(ok({ addedCount: 0, firstAddedId: null, version: 'v_8' }));
   expect(await controller.checkChanges()).toMatchObject({ phase: 'empty', changeError: '' });

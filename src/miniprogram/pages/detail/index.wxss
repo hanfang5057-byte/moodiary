@@ -3,3 +3,16 @@
   background: #e3f3e8;
   border-radius: 8px;
 }
+.state-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: #e5f0e8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.state-icon-glyph {
+  width: 36px;
+  height: 36px;
+}

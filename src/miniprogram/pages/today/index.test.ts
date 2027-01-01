@@ -440,7 +440,7 @@ it('reads today, restores targets, polls new records', async () => {
 
   expect(context.data).toMatchObject({
     navTitle: '今天',
-    dayHeading: '12月28日',
+    dayHeading: '12 月 28 日',
     scrollHeight: 719,
     readerHeight: 666,
   });
@@ -463,7 +463,7 @@ it('reads today, restores targets, polls new records', async () => {
   await page.onReaderScroll.call(context, { detail: { scrollTop: 40 } });
   expect(context.data.navTitle).toBe('今天');
   await page.onReaderScroll.call(context, { detail: { scrollTop: 108 } });
-  expect(context.data.navTitle).toBe('12月28日');
+  expect(context.data.navTitle).toBe('12 月 28 日');
   await page.onReaderScroll.call(context, { detail: { scrollTop: 10 } });
   expect(context.data.navTitle).toBe('今天');
 
@@ -499,7 +499,7 @@ it('reads today, restores targets, polls new records', async () => {
   expect(context.data.scrollIntoView).toBe('entry-e4');
   expect(context.data.scrollTop).toBe(100);
   await page.onReaderScroll.call(context, { detail: { scrollTop: 108 } });
-  expect(context.data.navTitle).toBe('12月28日');
+  expect(context.data.navTitle).toBe('12 月 28 日');
 
   dayReply = (options, body) => {
     if (body.cursor === 'a4') {
@@ -2034,4 +2034,31 @@ it('ignores a rejected scroll measurement after the page unloads', async () => {
   deferredQueryCallback(null);
   await loading;
   expect(c.data.view.phase).toBe('ready');
+});
+
+it('applies stored reading preferences at load and while reading', async () => {
+  if (!page) throw new Error('missing page');
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'large',
+    showLines: true,
+  });
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 120, bottom: 200 }],
+  };
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  expect(c.data.textStyle).toContain('font-size: 20px;');
+  expect(c.data.view.phase).toBe('ready');
+
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'small',
+    showLines: false,
+  });
+  await page.onShow.call(c);
+  expect(c.data.textStyle).toBe('font-size: 15px; line-height: 25px;');
+  expect(c.data.scrollIntoView).toBe('entry-e2');
 });
