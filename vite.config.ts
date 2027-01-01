@@ -5,6 +5,50 @@ export default defineConfig({
   define: {
     LITTLE_DAYS_BUILD_API_BASE: JSON.stringify(process.env.LITTLE_DAYS_API_BASE ?? ''),
   },
+  run: {
+    tasks: {
+      build: { command: 'node scripts/build.ts', cache: false },
+      smoke: { command: 'node scripts/smoke.ts', dependsOn: ['build'], cache: false },
+      'test:db': {
+        command: 'node scripts/verify-db.ts',
+        dependsOn: ['build'],
+        cache: false,
+      },
+      check: { command: 'vp check', cache: false },
+      'test:coverage': { command: 'vp test --coverage', cache: false },
+      'typecheck-shared': { command: 'tsc -p src/shared', cache: false },
+      'typecheck-miniprogram': { command: 'tsc -p src/miniprogram', cache: false },
+      'typecheck-tests': { command: 'tsc -p tsconfig.tests.json', cache: false },
+      typecheck: {
+        command: 'tsc --noEmit',
+        dependsOn: ['typecheck-shared', 'typecheck-miniprogram', 'typecheck-tests'],
+        cache: false,
+      },
+      'arch:check': {
+        command: 'depcruise src --config .dependency-cruiser.mjs',
+        cache: false,
+      },
+      'check:directives': {
+        command: 'node scripts/check-ignore-directives.ts',
+        cache: false,
+      },
+      verify: {
+        command: 'node -e "process.exit(0)"',
+        dependsOn: [
+          'smoke',
+          'test:db',
+          'check',
+          'test:coverage',
+          'typecheck-shared',
+          'typecheck-miniprogram',
+          'typecheck-tests',
+          'arch:check',
+          'check:directives',
+        ],
+        cache: false,
+      },
+    },
+  },
   fmt: {
     ignorePatterns: ['dist/**', 'coverage/**', 'node_modules/**', 'pnpm-lock.yaml', '.agents/**'],
     printWidth: 100,

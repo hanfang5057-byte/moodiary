@@ -11,6 +11,7 @@ import {
 import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VP = path.join(ROOT, 'node_modules/.bin/vp');
@@ -33,23 +34,14 @@ const COPY_FILES = [
 ];
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 
-type Tool =
-  | 'tsc'
-  | 'lint'
-  | 'arch'
-  | 'directives'
-  | 'test'
-  | 'verify'
-  | 'verify-plan'
-  | 'fmt'
-  | 'check'
-  | 'coverage';
+type Tool = 'tsc' | 'lint' | 'arch' | 'directives' | 'test' | 'verify' | 'fmt';
 
 interface Step {
   readonly tool: Tool;
   readonly args: readonly string[];
   readonly expect: 'pass' | 'fail';
   readonly includes: readonly string[];
+  readonly excludes: readonly string[];
 }
 
 interface Probe {
@@ -57,15 +49,87 @@ interface Probe {
   readonly category: string;
   readonly files?: Readonly<Record<string, string>>;
   readonly steps: readonly Step[];
+  readonly validate?: (workspace: string) => Promise<void>;
 }
 
-function ok(tool: Tool, args: readonly string[] = [], includes: readonly string[] = []): Step {
-  return { tool, args, expect: 'pass', includes };
+function ok(
+  tool: Tool,
+  args: readonly string[] = [],
+  includes: readonly string[] = [],
+  excludes: readonly string[] = [],
+): Step {
+  return { tool, args, expect: 'pass', includes, excludes };
 }
 
-function bad(tool: Tool, args: readonly string[], includes: readonly string[]): Step {
-  return { tool, args, expect: 'fail', includes };
+function bad(
+  tool: Tool,
+  args: readonly string[],
+  includes: readonly string[],
+  excludes: readonly string[] = [],
+): Step {
+  return { tool, args, expect: 'fail', includes, excludes };
 }
+
+interface ExpectedTask {
+  readonly command: string;
+  readonly dependsOn: readonly string[];
+}
+
+const EXPECTED_VERIFY_TASKS: Readonly<Record<string, ExpectedTask>> = {
+  build: { command: 'node scripts/build.ts', dependsOn: [] },
+  smoke: { command: 'node scripts/smoke.ts', dependsOn: ['build'] },
+  'test:db': { command: 'node scripts/verify-db.ts', dependsOn: ['build'] },
+  check: { command: 'vp check', dependsOn: [] },
+  'test:coverage': { command: 'vp test --coverage', dependsOn: [] },
+  'typecheck-shared': { command: 'tsc -p src/shared', dependsOn: [] },
+  'typecheck-miniprogram': { command: 'tsc -p src/miniprogram', dependsOn: [] },
+  'typecheck-tests': { command: 'tsc -p tsconfig.tests.json', dependsOn: [] },
+  'arch:check': { command: 'depcruise src --config .dependency-cruiser.mjs', dependsOn: [] },
+  'check:directives': {
+    command: 'node scripts/check-ignore-directives.ts',
+    dependsOn: [],
+  },
+  verify: {
+    command: 'node -e "process.exit(0)"',
+    dependsOn: [
+      'smoke',
+      'test:db',
+      'check',
+      'test:coverage',
+      'typecheck-shared',
+      'typecheck-miniprogram',
+      'typecheck-tests',
+      'arch:check',
+      'check:directives',
+    ],
+  },
+};
+
+const TaskGraphSchema = z.object({
+  tasks: z.record(
+    z.string(),
+    z.object({
+      source: z.string(),
+      command: z.string(),
+      dependsOn: z.array(z.string()).optional(),
+    }),
+  ),
+});
+
+const RunPlanSchema = z.object({
+  plan: z.record(
+    z.string(),
+    z.object({
+      dependsOn: z.array(z.string()).optional(),
+      steps: z.array(
+        z.object({
+          program: z.string(),
+          args: z.array(z.string()),
+        }),
+      ),
+    }),
+  ),
+});
 
 const crossModuleFiles = {
   'src/cloud-functions/modules/guardrail-other/internal.ts':
@@ -164,24 +228,8 @@ const probes: readonly Probe[] = [
   {
     id: 'gate-plan',
     category: 'gate',
-    steps: [
-      ok(
-        'verify-plan',
-        [],
-        [
-          'check',
-          'coverage',
-          'typecheck-tests',
-          'typecheck-miniprogram',
-          'typecheck-shared',
-          'arch',
-          'directives',
-          'build',
-          'smoke',
-          'db',
-        ],
-      ),
-    ],
+    steps: [],
+    validate: checkVerifyPlan,
   },
   {
     id: 'async-floating-promise',
@@ -560,7 +608,7 @@ const probes: readonly Probe[] = [
     },
     steps: [
       ok('fmt'),
-      bad('coverage', [], ['src/cloud-functions/modules/guardrail/index.ts', 'per-file threshold']),
+      bad('verify', [], ['src/cloud-functions/modules/guardrail/index.ts', 'per-file threshold']),
     ],
   },
   {
@@ -574,7 +622,7 @@ const probes: readonly Probe[] = [
     steps: [
       ok('fmt'),
       bad(
-        'directives',
+        'verify',
         [],
         ['src/ignored.test.mts', 'scripts/ignored.test.ts', 'use src/**/*.test.ts'],
       ),
@@ -593,7 +641,10 @@ const probes: readonly Probe[] = [
         '',
       ].join('\n'),
     },
-    steps: [ok('fmt'), bad('test', [], ['guardrail injected failing test', 'expected 1 to be 2'])],
+    steps: [
+      ok('fmt'),
+      bad('verify', [], ['guardrail injected failing test', 'expected 1 to be 2']),
+    ],
   },
   {
     id: 'gate-invalid-type',
@@ -601,13 +652,31 @@ const probes: readonly Probe[] = [
     files: {
       'src/guardrail-gate-type.ts': "export const guardrailGateInvalidType: number = 'invalid';\n",
     },
-    steps: [ok('fmt'), bad('check', [], ['TS2322'])],
+    steps: [ok('fmt'), bad('verify', [], ['TS2322'])],
   },
   {
     id: 'gate-illegal-architecture',
     category: 'gate',
     files: crossModuleFiles,
-    steps: [ok('fmt'), bad('arch', [], ['cross-module-public-entry-only'])],
+    steps: [ok('fmt'), bad('verify', [], ['cross-module-public-entry-only'])],
+  },
+  {
+    id: 'gate-build-failure',
+    category: 'gate',
+    files: {
+      'src/miniprogram/pages/today/index.wxss': "@import './index.wxss';\n",
+    },
+    steps: [
+      bad(
+        'verify',
+        [],
+        ['Circular WXSS import'],
+        [
+          'Built mini program, cloud function and migrations verified.',
+          'Migration replay, access controls, operation recovery, media lifecycle and receipt counts passed',
+        ],
+      ),
+    ],
   },
 ];
 
@@ -651,14 +720,8 @@ function commandFor(
       return [VP, ['test', ...args]];
     case 'verify':
       return [VP, ['run', 'verify']];
-    case 'verify-plan':
-      return [VP, ['run', 'verify', '--', '--list']];
     case 'fmt':
       return [VP, ['fmt']];
-    case 'check':
-      return [VP, ['check']];
-    case 'coverage':
-      return [VP, ['test', '--coverage']];
   }
 }
 
@@ -692,6 +755,71 @@ function runCommand(
   });
 }
 
+function sameStrings(left: readonly string[], right: readonly string[]): boolean {
+  const a = [...left].toSorted();
+  const b = [...right].toSorted();
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+function assertSameStrings(
+  label: string,
+  actual: readonly string[],
+  expected: readonly string[],
+): void {
+  if (sameStrings(actual, expected)) return;
+  throw new Error(
+    `${label} mismatch: expected ${JSON.stringify(expected)}, received ${JSON.stringify(actual)}`,
+  );
+}
+
+async function checkVerifyPlan(workspace: string): Promise<void> {
+  const graphResult = await runCommand(VP, ['run', '--json'], workspace);
+  if (graphResult.status !== 0) {
+    throw new Error(`verify task graph failed: ${graphResult.stderr || graphResult.stdout}`);
+  }
+  const graphValue: unknown = JSON.parse(graphResult.stdout);
+  const graph = TaskGraphSchema.parse(graphValue);
+  for (const [id, expected] of Object.entries(EXPECTED_VERIFY_TASKS)) {
+    const actual = graph.tasks[id];
+    if (actual === undefined) {
+      throw new Error(`verify task graph missing "${id}"`);
+    }
+    if (actual.source !== 'config') {
+      throw new Error(
+        `verify task "${id}" must be defined in vite.config.ts, received ${actual.source}`,
+      );
+    }
+    if (actual.command !== expected.command) {
+      throw new Error(
+        `verify task "${id}" command mismatch: expected ${JSON.stringify(expected.command)}, received ${JSON.stringify(actual.command)}`,
+      );
+    }
+    assertSameStrings(`verify task "${id}" dependsOn`, actual.dependsOn ?? [], expected.dependsOn);
+  }
+
+  const planResult = await runCommand(VP, ['run', '--dry-run', '--json', 'verify'], workspace);
+  if (planResult.status !== 0) {
+    throw new Error(`verify run plan failed: ${planResult.stderr || planResult.stdout}`);
+  }
+  const planValue: unknown = JSON.parse(planResult.stdout);
+  const plan = RunPlanSchema.parse(planValue).plan;
+  assertSameStrings('verify run plan tasks', Object.keys(plan), Object.keys(EXPECTED_VERIFY_TASKS));
+  for (const [id, expected] of Object.entries(EXPECTED_VERIFY_TASKS)) {
+    const actual = plan[id];
+    if (actual === undefined) {
+      throw new Error(`verify run plan missing "${id}"`);
+    }
+    assertSameStrings(
+      `verify run plan dependencies for "${id}"`,
+      actual.dependsOn ?? [],
+      expected.dependsOn,
+    );
+    if (actual.steps.length === 0) {
+      throw new Error(`verify run plan task "${id}" has no executable steps`);
+    }
+  }
+}
+
 async function runProbe(probe: Probe): Promise<void> {
   const workspace = createWorkspace(probe.id);
   try {
@@ -713,7 +841,15 @@ async function runProbe(probe: Probe): Promise<void> {
           );
         }
       }
+      for (const token of step.excludes) {
+        if (output.includes(token)) {
+          throw new Error(
+            `${probe.id} [${step.tool}] unexpected diagnostic "${token}"\n${output.slice(-7000)}`,
+          );
+        }
+      }
     }
+    await probe.validate?.(workspace);
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }
