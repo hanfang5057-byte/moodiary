@@ -94,7 +94,12 @@ checkRegistration('app', 'App');
 for (const page of [...pages, 'pages/index/index', 'pages/diag/index']) {
   checkRegistration(page, 'Page');
   assert.ok(readFileSync(join(root, page + '.wxml'), 'utf8').trim());
-  assert.ok(readFileSync(join(root, page + '.wxss'), 'utf8').trim());
+  const styles = readFileSync(join(root, page + '.wxss'), 'utf8');
+  assert.ok(styles.trim());
+  assert.doesNotMatch(styles, /^\s*@import\b/m, page + ' must inline WXSS imports');
+  if (pages.includes(page)) {
+    assert.ok(styles.includes(readFileSync('src/miniprogram/reader/paper.wxss', 'utf8')), page);
+  }
 }
 assert.deepEqual(
   appConfig.tabBar.list.map((tab) => tab.pagePath),
