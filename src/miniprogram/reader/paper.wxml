@@ -7,9 +7,21 @@
  </view>
 </template>
 <template name="loading">
- <view wx:for="{{[72,58,89]}}" wx:key="*this" style="padding-bottom:20px">
-  <view class="skeleton" style="width:46px;background:#e2ebe2"/>
-  <view class="skeleton"/><view class="skeleton" style="width:{{item}}%"/><view class="skeleton" style="width:90%"/>
+ <view class="skeleton-group">
+  <view class="skeleton skeleton-time"/>
+  <view class="skeleton" style="width:96%"/>
+  <view class="skeleton" style="width:69%"/>
+  <view class="skeleton" style="width:85%"/>
+ </view>
+ <view class="skeleton-group">
+  <view class="skeleton skeleton-time"/>
+  <view class="skeleton" style="width:96%"/>
+ </view>
+ <view class="skeleton-group">
+  <view class="skeleton skeleton-time"/>
+  <view class="skeleton" style="width:86%"/>
+  <view class="skeleton" style="width:60%"/>
+  <view class="skeleton" style="width:76%"/>
  </view>
 </template>
 <template name="error">
@@ -21,7 +33,7 @@
 </template>
 <template name="entry">
  <view class="time">{{item.time === null ? '时间未记' : item.time}}</view>
- <view class="body" style="{{textStyle}}"><text wx:if="{{!item.parts}}">{{item.text}}</text><text wx:else><block wx:for="{{item.parts}}" wx:for-item="part" wx:key="index"><text class="{{part.hit?'mark':''}}">{{part.value}}</text></block></text></view>
+ <view class="body" style="{{textStyle}}"><text wx:if="{{!item.parts}}">{{item.text}}</text><block wx:else><text wx:for="{{item.parts}}" wx:for-item="part" wx:key="index" class="{{part.hit?'mark':''}}">{{part.value}}</text></block></view>
  <view wx:if="{{item.images && (item.images.length || item.others.length)}}" class="entry-media">
   <view wx:if="{{item.images.length === 1}}" class="media-single" bindtap="onMediaOpen" data-entry-id="{{item.entryId}}" data-media-id="{{item.images[0].id}}">
    <image wx:if="{{item.images[0].src}}" class="media-single-image" src="{{item.images[0].src}}" mode="aspectFill" style="height:{{item.images[0].height}}px"/>

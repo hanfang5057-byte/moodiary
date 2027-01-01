@@ -105,16 +105,20 @@
 .action-wide {
   width: 184px;
 }
+.skeleton-group {
+  height: 131px;
+}
 .skeleton {
   height: 13px;
-  margin: 16px 0;
+  margin: 8px 0;
   border-radius: 5px;
-  background: #eeefe8;
+  background: #f0f0e9;
 }
-.finish {
-  text-align: center;
-  color: #8bb59b;
-  line-height: 24px;
+.skeleton-time {
+  width: 45px;
+  height: 12px;
+  margin-bottom: 11px;
+  background: #e4eae2;
 }
 .mark {
   background: #cdecd5;

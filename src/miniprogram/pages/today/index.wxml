@@ -37,7 +37,6 @@
   <view wx:for="{{entryViews}}" wx:key="entryId" id="entry-{{item.entryId}}" class="entry"><template is="entry" data="{{item,textStyle}}"/></view>
   <view wx:if="{{view.loadingNewer}}" class="message">正在加载后面的记录…</view>
 
-  <view wx:if="{{!view.after && view.entries.length>3}}" class="finish">—— · ——</view>
  </block>
 </scroll-view>
      </view>

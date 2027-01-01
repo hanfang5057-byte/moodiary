@@ -16,7 +16,6 @@
  <navigator class="action action-wide" open-type="switchTab" url="/pages/memories/index">返回日历</navigator>
 </view>
 <view wx:elif="{{view.after}}" class="link" bindtap="newer">继续阅读</view>
-<view wx:else class="finish">—— · ——</view>
 <navigator wx:if="{{anchor}}" open-type="navigateBack" class="link">返回搜索结果</navigator>
 </scroll-view>
 </view>
