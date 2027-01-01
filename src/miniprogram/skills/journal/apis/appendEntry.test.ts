@@ -61,6 +61,7 @@ let digestFails = false;
 let digestThrows = false;
 let emptyDigest = false;
 const fileDigests = new Map<string, string>();
+const digestFailPaths = new Set<string>();
 let uploadReply: (options: UploadOptions, index: number) => void = (options, index) => {
   options.success({
     statusCode: 201,
@@ -128,7 +129,7 @@ const original = {
         fail(error: { errMsg: string }): void;
       }) {
         if (digestThrows) throw new Error('getFileInfo:throw');
-        if (digestFails) {
+        if (digestFails || digestFailPaths.has(options.filePath)) {
           options.fail({ errMsg: 'getFileInfo:fail' });
           return;
         }
@@ -174,6 +175,7 @@ beforeEach(() => {
   digestThrows = false;
   emptyDigest = false;
   fileDigests.clear();
+  digestFailPaths.clear();
   uploadReply = (options, index) => {
     options.success({
       statusCode: 201,
@@ -858,6 +860,7 @@ it('replays the stored final append request after a lost receipt even when local
   expect(JSON.parse(firstAppend[0]?.data ?? '{}')).toMatchObject({ mediaIds: ['media-0'] });
 
   uploadThrows = true;
+  digestFailPaths.add('/tmp/gone.jpg');
   appendReply = (options) => options.success({ statusCode: 201, data: appendResponse });
   const retry = await appendEntry({
     ...validInput,
@@ -1478,7 +1481,7 @@ it('rejects changed attachment bytes after upload attempt rotation', async () =>
   expect(uploads).toHaveLength(uploadCount);
 });
 
-it('rejects rotation when the original attachment digest cannot be verified', async () => {
+it('rejects retrying when the original attachment digest is missing', async () => {
   digestFails = true;
   uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
   const initial = await appendEntry({
@@ -1500,7 +1503,7 @@ it('rejects rotation when the original attachment digest cannot be verified', as
   });
   expect(rejected.structuredContent).toMatchObject({ code: 'KEY_CONFLICT', retryKey: key });
   expect(rejected.content[0]?.text).toContain('附件内容已变化或无法核对');
-  expect(uploads).toHaveLength(uploadCount + 1);
+  expect(uploads).toHaveLength(uploadCount);
 });
 
 it('does not rotate or reupload for an arbitrary NOT_FOUND append result', async () => {
@@ -1553,4 +1556,150 @@ it('allows initial uploads when file digests are unavailable', async () => {
   } finally {
     restoreWx();
   }
+});
+
+it('rejects changed remaining attachment bytes on an attempt-zero retry', async () => {
+  let calls = 0;
+  uploadReply = (options, index) => {
+    calls += 1;
+    if (calls === 1) {
+      options.success({ statusCode: 201, data: mediaResponse(`media-a-${index}`) });
+      return;
+    }
+    options.success(uploadError(503, 'UNAVAILABLE', true));
+  };
+  const initial = await appendEntry({
+    ...validInput,
+    text: '未轮换内容变化测试。',
+    image1: '/tmp/a.jpg',
+    image2: '/tmp/b.jpg',
+  });
+  const key = initial.structuredContent?.retryKey;
+  if (typeof key !== 'string') throw new Error('pending key was not returned');
+  const uploadCount = uploads.length;
+  const appendCount = requests.filter((item) => item.url.endsWith('/append')).length;
+
+  fileDigests.set('/tmp/b.jpg', 'b-changed');
+  appendReply = (options) => options.success({ statusCode: 201, data: appendResponse });
+  uploadReply = (options, index) => {
+    options.success({ statusCode: 201, data: mediaResponse(`media-new-${index}`) });
+  };
+  const rejected = await appendEntry({
+    ...validInput,
+    text: '未轮换内容变化测试。',
+    image1: '/tmp/a.jpg',
+    image2: '/tmp/b.jpg',
+    operation: key,
+  });
+  expect(rejected.structuredContent).toMatchObject({ code: 'KEY_CONFLICT', retryKey: key });
+  expect(rejected.content[0]?.text).toContain('附件内容已变化或无法核对');
+  expect(uploads).toHaveLength(uploadCount);
+  expect(requests.filter((item) => item.url.endsWith('/append')).length).toBe(appendCount);
+});
+
+it('recovers a remaining attachment when a confirmed attachment file is gone', async () => {
+  let calls = 0;
+  uploadReply = (options, index) => {
+    calls += 1;
+    if (calls === 1) {
+      options.success({ statusCode: 201, data: mediaResponse(`media-a-${index}`) });
+      return;
+    }
+    options.success(uploadError(503, 'UNAVAILABLE', true));
+  };
+  const initial = await appendEntry({
+    ...validInput,
+    text: '确认附件文件消失测试。',
+    image1: '/tmp/a.jpg',
+    image2: '/tmp/b.jpg',
+  });
+  const key = initial.structuredContent?.retryKey;
+  if (typeof key !== 'string') throw new Error('pending key was not returned');
+  const uploadCount = uploads.length;
+
+  digestFailPaths.add('/tmp/a.jpg');
+  uploadReply = (options, index) => {
+    options.success({ statusCode: 201, data: mediaResponse(`media-b-${index}`) });
+  };
+  appendReply = (options) => options.success({ statusCode: 201, data: appendResponse });
+  const recovered = await appendEntry({
+    ...validInput,
+    text: '确认附件文件消失测试。',
+    image1: '/tmp/a.jpg',
+    image2: '/tmp/b.jpg',
+    operation: key,
+  });
+  expect(recovered).toMatchObject({ isError: false });
+  expect(uploads).toHaveLength(uploadCount + 1);
+  expect(uploads.at(-1)?.filePath).toBe('/tmp/b.jpg');
+  expect(JSON.parse(requests.at(-1)?.data ?? '{}')).toMatchObject({
+    mediaIds: ['media-a-0', 'media-b-2'],
+  });
+});
+
+it('rejects an attempt-zero retry when the stored original digest is missing', async () => {
+  digestFails = true;
+  uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
+  const initial = await appendEntry({
+    ...validInput,
+    text: '原始摘要缺失测试。',
+    image1: '/tmp/a.jpg',
+  });
+  const key = initial.structuredContent?.retryKey;
+  if (typeof key !== 'string') throw new Error('pending key was not returned');
+  const uploadCount = uploads.length;
+
+  digestFails = false;
+  uploadReply = (options, index) => {
+    options.success({ statusCode: 201, data: mediaResponse(`media-new-${index}`) });
+  };
+  const rejected = await appendEntry({
+    ...validInput,
+    text: '原始摘要缺失测试。',
+    image1: '/tmp/a.jpg',
+    operation: key,
+  });
+  expect(rejected.structuredContent).toMatchObject({ code: 'KEY_CONFLICT', retryKey: key });
+  expect(rejected.content[0]?.text).toContain('附件内容已变化或无法核对');
+  expect(uploads).toHaveLength(uploadCount);
+});
+
+it('does not coalesce concurrent retries with different attachment digests', async () => {
+  uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
+  const initial = await appendEntry({
+    ...validInput,
+    text: '并发摘要隔离测试。',
+    image1: '/tmp/a.jpg',
+  });
+  const key = initial.structuredContent?.retryKey;
+  if (typeof key !== 'string') throw new Error('pending key was not returned');
+
+  const held: { options: UploadOptions | null } = { options: null };
+  uploadReply = (options) => {
+    held.options = options;
+  };
+  appendReply = (options) => options.success({ statusCode: 201, data: appendResponse });
+  const first = appendEntry({
+    ...validInput,
+    text: '并发摘要隔离测试。',
+    image1: '/tmp/a.jpg',
+    operation: key,
+  });
+  for (let index = 0; index < 50; index += 1) await Promise.resolve();
+  if (held.options === null) throw new Error('upload request was not held');
+  const uploadCount = uploads.length;
+
+  fileDigests.set('/tmp/a.jpg', 'changed-during-retry');
+  const second = await appendEntry({
+    ...validInput,
+    text: '并发摘要隔离测试。',
+    image1: '/tmp/a.jpg',
+    operation: key,
+  });
+  expect(second.structuredContent).toMatchObject({ code: 'KEY_CONFLICT', retryKey: key });
+  expect(second.content[0]?.text).toContain('同一操作键');
+  expect(uploads).toHaveLength(uploadCount);
+
+  held.options.success({ statusCode: 201, data: mediaResponse('media-held') });
+  expect(await first).toMatchObject({ isError: false });
 });

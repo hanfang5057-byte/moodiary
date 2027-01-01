@@ -308,8 +308,10 @@ async function submitAppend(context: SubmitContext): Promise<ToolResult> {
       return failure(appended.error.code);
     }
 
-    if (state.uploadAttempt > 0 && attachments.length > 0) {
-      const digestMismatch = attachments.some((attachment) => {
+    const confirmed = [...state.mediaIds];
+    if (retry || state.uploadAttempt > 0) {
+      const digestMismatch = attachments.some((attachment, index) => {
+        if (index < confirmed.length) return false;
         const stored = state.attachments.find(
           (item) =>
             item.slot === attachment.slot &&
@@ -330,7 +332,6 @@ async function submitAppend(context: SubmitContext): Promise<ToolResult> {
       }
     }
 
-    const confirmed = [...state.mediaIds];
     for (const [index, attachment] of attachments.entries()) {
       if (index < confirmed.length) continue;
       const uploaded = await api.uploadMedia({
@@ -454,7 +455,10 @@ export async function appendEntry(input: unknown = {}): Promise<ToolResult> {
     return submitAppend(context);
   }
   const coordinatorKey = context.account + '\u0000' + explicitKey;
-  const identity = operationFingerprint(context.request, digestedAttachments);
+  const identity = JSON.stringify([
+    operationFingerprint(context.request, digestedAttachments),
+    digestedAttachments.map((item) => [item.slot, item.path, item.name, item.digest ?? null]),
+  ]);
   const existing = inFlightAppends.get(coordinatorKey);
   if (existing !== undefined) {
     return existing.identity === identity
