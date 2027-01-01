@@ -239,6 +239,53 @@ it('rejects invalid input, attachments before any request', async () => {
   expect(requests).toStrictEqual([]);
 });
 
+it('keeps a provided retry key on early validation failures and recovers the original receipt', async () => {
+  appendReply = (options) => options.fail({ errMsg: 'request:fail timeout' });
+  const first = await appendEntry(validInput);
+  const retryKey = first.structuredContent?.retryKey;
+  if (typeof retryKey !== 'string') throw new Error('pending key was not returned');
+  const requestCount = requests.length;
+  const uploadCount = uploads.length;
+
+  for (const input of [
+    { ...validInput, time: '8:00', operation: retryKey },
+    { ...validInput, text: '   ', operation: retryKey },
+    { ...validInput, image1: '/tmp/a.jpg', image2: '/tmp/a.jpg', operation: retryKey },
+  ]) {
+    const result = await appendEntry(input);
+    expect(result).toMatchObject({
+      isError: true,
+      structuredContent: { code: 'INVALID_INPUT', retryKey },
+    });
+    expect(result.content[0]?.text).toContain('本次调用未发送');
+    expect(result.content[0]?.text).toContain('原记录结果尚未确认');
+    expect(result.content[0]?.text).toContain(`原操作键：${retryKey}`);
+  }
+  expect(requests).toHaveLength(requestCount);
+  expect(uploads).toHaveLength(uploadCount);
+
+  const malformed = await appendEntry({
+    ...validInput,
+    time: '8:00',
+    operation: 'op_123',
+  });
+  expect(malformed).toMatchObject({
+    isError: true,
+    structuredContent: { code: 'INVALID_INPUT' },
+  });
+  expect(malformed.structuredContent?.retryKey).toBeUndefined();
+  expect(malformed.content[0]?.text).not.toContain('op_123');
+  expect(malformed.content[0]?.text).not.toContain('原操作键');
+
+  appendReply = (options) => options.success({ statusCode: 201, data: appendResponse });
+  const recovered = await appendEntry({ ...validInput, operation: retryKey });
+  expect(recovered).toMatchObject({
+    isError: false,
+    structuredContent: { entryId: appendResponse.entryId, day: appendResponse.day },
+  });
+  expect(requests.at(-1)?.header['Idempotency-Key']).toBe(retryKey);
+});
+
 it('submits once with the shared request body and reuses the key for a retry', async () => {
   appendReply = (options) => {
     options.fail({ errMsg: 'request:fail timeout' });

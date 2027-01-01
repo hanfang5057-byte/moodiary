@@ -40,6 +40,7 @@ interface Receipt {
   entryId?: string;
   retryKey?: string;
   code?: string;
+  content?: string;
 }
 let user = 'a';
 let loseResponse = false;
@@ -82,9 +83,10 @@ async function request(options: Request) {
 }
 function restart() {
   const client: {
-    appendEntry?: (
-      input: typeof payload & { operation?: string },
-    ) => Promise<{ structuredContent: Receipt }>;
+    appendEntry?: (input: Record<string, unknown>) => Promise<{
+      content: ReadonlyArray<{ text?: string }>;
+      structuredContent: Receipt;
+    }>;
   } = {};
   runInNewContext(source, {
     wx: {
@@ -107,8 +109,14 @@ function restart() {
   });
   const { appendEntry } = client;
   assert.ok(appendEntry);
-  return async (operation?: string) =>
-    (await appendEntry(operation ? { ...payload, operation } : payload)).structuredContent;
+  return async (operation?: string, overrides: Record<string, unknown> = {}) => {
+    const result = await appendEntry({
+      ...payload,
+      ...overrides,
+      ...(operation ? { operation } : {}),
+    });
+    return { ...result.structuredContent, content: result.content[0]?.text ?? '' };
+  };
 }
 try {
   await db.exec(roles);
@@ -242,6 +250,32 @@ try {
   await counts(53);
   assert.ok((await submit('new')).entryId);
   await counts(54);
+  loseResponse = true;
+  const lost = await submit('new');
+  const lostKey = lost.retryKey;
+  assert.ok(lostKey && committed);
+  const lostId = committed;
+  loseResponse = false;
+  const invalidTime = await submit(lostKey, { time: '8:00' });
+  assert.equal(invalidTime.code, 'INVALID_INPUT');
+  assert.equal(invalidTime.retryKey, lostKey);
+  assert.ok(invalidTime.content?.includes('本次调用未发送'));
+  assert.ok(invalidTime.content?.includes('原记录结果尚未确认'));
+  assert.ok(invalidTime.content?.includes(`原操作键：${lostKey}`));
+  const emptyText = await submit(lostKey, { text: '   ' });
+  assert.equal(emptyText.code, 'INVALID_INPUT');
+  assert.ok(emptyText.content?.includes(`原操作键：${lostKey}`));
+  const duplicate = await submit(lostKey, { image1: '/tmp/a.jpg', image2: '/tmp/a.jpg' });
+  assert.equal(duplicate.code, 'INVALID_INPUT');
+  assert.ok(duplicate.content?.includes(`原操作键：${lostKey}`));
+  const malformed = await submit('op_bad', { time: '8:00' });
+  assert.equal(malformed.code, 'INVALID_INPUT');
+  assert.equal(malformed.retryKey, undefined);
+  assert.ok(!malformed.content?.includes('op_bad'));
+  assert.equal(committed, lostId);
+  const recovered = await submit(lostKey);
+  assert.equal(recovered.entryId, lostId);
+  await counts(55);
   const mediaNow = '2030-01-01T00:00:00Z';
   const mediaExpires = '2030-01-02T00:00:00Z';
   const media1 = '33333333-3333-4333-8333-333333333333';

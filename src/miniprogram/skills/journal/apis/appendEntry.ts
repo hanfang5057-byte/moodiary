@@ -26,6 +26,9 @@ import {
 } from './operation-key.js';
 
 const slotSchema = z.string().trim().min(1).max(1024).optional();
+const providedRetryKeySchema = z.object({
+  operation: z.string().regex(/^op_[0-9a-f]{32}$/),
+});
 
 export const appendToolInputSchema = z.strictObject({
   operation: z
@@ -99,11 +102,12 @@ const orderedSlots = [
 ] as const;
 const mediaHint =
   '附件请只使用平台提供的 image1…image9 / file1…file9 本地路径，最多 9 个且不能重复';
+const textHint = 'text 必须是去除首尾空白后 1–5000 个字符的正文';
 
 const inputHints = new Map<string, string>([
   ['day', 'day 必须是真实日期 YYYY-MM-DD'],
   ['time', 'time 请使用 HH:mm，未指定时省略'],
-  ['text', 'text 必须是去除首尾空白后 1–5000 个字符的正文'],
+  ['text', textHint],
   ['operation', 'operation 首次请省略，重试用原 retryKey，明确另记才传 new'],
 ]);
 
@@ -143,6 +147,27 @@ function failure(
       retryable: isRetryableError(code),
     },
   };
+}
+
+function unsentFailure(
+  code: ErrorCode,
+  detail: string,
+  retryKey: string | null,
+  guidance = '请按提示修正后重新调用',
+): ToolResult {
+  if (retryKey === null) {
+    return failure(code, `本次调用未发送：${detail}。${guidance}；未向服务端发送本次记录。`);
+  }
+  return failure(
+    code,
+    `本次调用未发送：${detail}。原记录结果尚未确认，请保留原操作键，核对原参数后再重试；不要换键或另记。`,
+    retryKey,
+  );
+}
+
+function providedRetryKey(input: unknown): string | null {
+  const parsed = providedRetryKeySchema.safeParse(input);
+  return parsed.success ? parsed.data.operation : null;
 }
 
 function collectAttachments(input: z.infer<typeof appendToolInputSchema>): PendingAttachment[] {
@@ -436,6 +461,7 @@ function uploadFailureMessage(error: ApiFailure, retry: boolean): string {
 }
 
 export async function appendEntry(input: unknown = {}): Promise<ToolResult> {
+  const initialRetryKey = providedRetryKey(input);
   const parsedInput = appendToolInputSchema.safeParse(input);
   if (!parsedInput.success) {
     const hints = parsedInput.error.issues.map((issue) => {
@@ -447,12 +473,12 @@ export async function appendEntry(input: unknown = {}): Promise<ToolResult> {
           : '请传入参数对象并去掉额外字段')
       );
     });
-    return failure('INVALID_INPUT', `记录未提交：${hints.join('；')}。`);
+    return unsentFailure('INVALID_INPUT', hints.join('；'), initialRetryKey);
   }
   const attachments = collectAttachments(parsedInput.data);
   const paths = attachments.map((item) => item.path);
   if (paths.length > 9 || new Set(paths).size !== paths.length) {
-    return failure('INVALID_INPUT', `记录未提交：${mediaHint}。`);
+    return unsentFailure('INVALID_INPUT', mediaHint, initialRetryKey);
   }
   const parsed = parseAppendRequest({
     day: parsedInput.data.day,
@@ -461,15 +487,20 @@ export async function appendEntry(input: unknown = {}): Promise<ToolResult> {
     mediaIds: [],
   });
   if (!parsed.ok) {
-    return failure('INVALID_INPUT', `记录未提交：${inputHints.get('text')}。`);
+    return unsentFailure('INVALID_INPUT', textHint, initialRetryKey);
   }
   if (SERVICE_API_BASE === null) {
-    return failure('UNAVAILABLE', '记录未提交：说一句日记服务地址尚未配置，当前无法记录。');
+    return unsentFailure(
+      'UNAVAILABLE',
+      '说一句日记服务地址尚未配置，当前无法记录',
+      initialRetryKey,
+      '请稍后再试',
+    );
   }
   const api = createApiClient({ baseUrl: SERVICE_API_BASE });
   const digestedAttachments = await withAttachmentDigests(attachments);
   const { operation: intent } = parsedInput.data;
-  const explicitKey = intent !== undefined && intent !== 'new' ? intent : null;
+  const explicitKey = initialRetryKey;
   const retry = explicitKey !== null;
   const session = await openSession(api);
   if (!session.ok) {

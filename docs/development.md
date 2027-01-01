@@ -75,7 +75,7 @@
 | 微信平台隐私授权                                         | 遵循平台要求。用户拒绝时停止，不代用户确认。                                                                       |
 | 已提交、超时、媒体失败                                   | 成功仅返回日期、回执标识与可选阅读路径。超时用原操作键核实，未知时说明尚未确认。媒体失败先重试或询问是否仅记文字。 |
 
-工具 append_entry 输入为 text（唯一必填项）、day 和 time（可分别省略）。成功返回 {entryId, day, path?, linkText?}，path 存在时通过平台 page-link 渲染为阅读页链接；失败返回 {code, retryable, retryKey?}，同时在 content 中写明错误码、原操作键（如有）和下一步动作，因为平台在 isError 为真时忽略 structuredContent。首次省略 operation，重试传原 retryKey，明确另记同文时传 new，错误码与 HTTP 契约一致。执行器生成并维护操作键，文字记录向服务端传空 mediaIds。附件操作按账户与操作键保存原附件清单、已确认上传 ID 和最终追加请求；重试先重放原最终追加，再补齐尚未上传的附件，附件变化不能复用原键。只在平台支持且声明用途时使用当前轮 query，禁止把整个上下文传给服务端。不能取得可靠日期或媒体时不猜测。语音说出一段话和保留音频原件是两项能力，分别验证。
+工具 append_entry 输入为 text（唯一必填项）、day 和 time（可分别省略）。成功返回 {entryId, day, path?, linkText?}，path 存在时通过平台 page-link 渲染为阅读页链接；失败返回 {code, retryable, retryKey?}，同时在 content 中写明本次调用是否发送、原结果是否已确认、错误码、原操作键（如有）和下一步动作，因为平台在 isError 为真时忽略 structuredContent。首次省略 operation，重试传原 retryKey，明确另记同文时传 new，错误码与 HTTP 契约一致。执行器生成并维护操作键，文字记录向服务端传空 mediaIds。附件操作按账户与操作键保存原附件清单、已确认上传 ID 和最终追加请求；重试先重放原最终追加，再补齐尚未上传的附件，附件变化不能复用原键。只在平台支持且声明用途时使用当前轮 query，禁止把整个上下文传给服务端。不能取得可靠日期或媒体时不猜测。语音说出一段话和保留音频原件是两项能力，分别验证。
 
 **同一账户，入口分工。** 小微和小程序各自用 [微信登录](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/login.html) 的一次性 code 建立短期会话。同一 AppID 和 OpenID 映射到同一账户。小微只注册追加工具，页面只提供阅读、设置和账户操作。服务端按账户鉴权，不判断客户端入口。持有本人有效会话的自定义客户端也能调用该账户的接口。
 
