@@ -23,7 +23,7 @@
   >
     <view class="entry" wx:for="{{entries}}" wx:key="entryId" id="{{item.entryId}}">
       <view class="entry-head">
-        <text class="entry-time">{{item.time === null ? '时间未记' : item.time}}</text>
+        <text class="entry-time">{{item.timeLabel}}</text>
         <text class="entry-id">{{item.entryId}}</text>
       </view>
       <view class="entry-text" style="{{textStyle}}">

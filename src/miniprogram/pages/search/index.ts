@@ -7,12 +7,13 @@ import {
 } from '../../reader/history.js';
 import { searchQuerySchema, type Entry } from '../../../shared/contracts/journal.js';
 import { readPageShellLayout } from '../../layout.js';
+import { entryTimeLabel } from '../../reader/date.js';
 import { failureMessage } from '../../reader/model.js';
 
 function row(item: Entry, query: string) {
   return {
     entryId: item.entryId,
-    time: item.time,
+    timeLabel: entryTimeLabel(item.time),
     caption: searchCaption(item.day),
     parts: highlight(item.text, query),
     url: '/pages/detail/index?day=' + item.day + '&anchor=' + encodeURIComponent(item.entryId),

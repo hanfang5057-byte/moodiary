@@ -8,7 +8,7 @@ import {
   readerPageState,
   pageState,
 } from '../../reader/history.js';
-import { dateLabel, beijingDay } from '../../reader/date.js';
+import { dateLabel, beijingDay, entryTimeLabel } from '../../reader/date.js';
 import { failureMessage, formatDayHeading } from '../../reader/model.js';
 import { readPageShellLayout } from '../../layout.js';
 
@@ -16,7 +16,7 @@ const stateOf = readerPageState();
 
 type MonthView = Pick<
   ReturnType<typeof clearedData>,
-  'cells' | 'day' | 'caption' | 'dateText' | 'weekday' | 'count' | 'time' | 'text'
+  'cells' | 'day' | 'caption' | 'dateText' | 'weekday' | 'count' | 'timeLabel' | 'text'
 >;
 const monthsOf = pageState(() => new Map<string, MonthView>());
 const MAX_MONTHS = 3;
@@ -33,7 +33,7 @@ function clearedData() {
     dateText: '',
     weekday: '',
     count: 0,
-    time: '',
+    timeLabel: '',
     text: '',
   };
 }
@@ -158,14 +158,14 @@ export const page = registerPage({
       expectedCount,
     );
   },
-  showPreview(day: string, count: number, time: string, text: string) {
+  showPreview(day: string, count: number, timeLabel: string, text: string) {
     const view = {
       day,
       caption: caption(day),
       dateText: formatDayHeading(day),
       weekday: dateLabel(day).weekday,
       count,
-      time,
+      timeLabel,
       text,
     };
     const months = monthsOf(this);
@@ -232,7 +232,7 @@ export const page = registerPage({
         });
       }
       const first = result.value.items[0];
-      this.showPreview(day, total, first?.time ?? '时间未记', first?.text ?? '');
+      this.showPreview(day, total, entryTimeLabel(first?.time ?? null), first?.text ?? '');
       return;
     }
   },

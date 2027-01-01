@@ -239,6 +239,53 @@ it('rejects invalid input, attachments before any request', async () => {
   expect(requests).toStrictEqual([]);
 });
 
+it('keeps a provided retry key on early validation failures and recovers the original receipt', async () => {
+  appendReply = (options) => options.fail({ errMsg: 'request:fail timeout' });
+  const first = await appendEntry(validInput);
+  const retryKey = first.structuredContent?.retryKey;
+  if (typeof retryKey !== 'string') throw new Error('pending key was not returned');
+  const requestCount = requests.length;
+  const uploadCount = uploads.length;
+
+  for (const input of [
+    { ...validInput, time: '8:00', operation: retryKey },
+    { ...validInput, text: '   ', operation: retryKey },
+    { ...validInput, image1: '/tmp/a.jpg', image2: '/tmp/a.jpg', operation: retryKey },
+  ]) {
+    const result = await appendEntry(input);
+    expect(result).toMatchObject({
+      isError: true,
+      structuredContent: { code: 'INVALID_INPUT', retryKey },
+    });
+    expect(result.content[0]?.text).toContain('本次调用未发送');
+    expect(result.content[0]?.text).toContain('原记录结果尚未确认');
+    expect(result.content[0]?.text).toContain(`原操作键：${retryKey}`);
+  }
+  expect(requests).toHaveLength(requestCount);
+  expect(uploads).toHaveLength(uploadCount);
+
+  const malformed = await appendEntry({
+    ...validInput,
+    time: '8:00',
+    operation: 'op_123',
+  });
+  expect(malformed).toMatchObject({
+    isError: true,
+    structuredContent: { code: 'INVALID_INPUT' },
+  });
+  expect(malformed.structuredContent?.retryKey).toBeUndefined();
+  expect(malformed.content[0]?.text).not.toContain('op_123');
+  expect(malformed.content[0]?.text).not.toContain('原操作键');
+
+  appendReply = (options) => options.success({ statusCode: 201, data: appendResponse });
+  const recovered = await appendEntry({ ...validInput, operation: retryKey });
+  expect(recovered).toMatchObject({
+    isError: false,
+    structuredContent: { entryId: appendResponse.entryId, day: appendResponse.day },
+  });
+  expect(requests.at(-1)?.header['Idempotency-Key']).toBe(retryKey);
+});
+
 it('submits once with the shared request body and reuses the key for a retry', async () => {
   appendReply = (options) => {
     options.fail({ errMsg: 'request:fail timeout' });
@@ -276,8 +323,55 @@ it('submits once with the shared request body and reuses the key for a retry', a
       entryId: appendResponse.entryId,
       day: appendResponse.day,
       path: '/pages/today/index',
+      linkText: '今天的日记',
     },
   });
+});
+
+it('makes failure content self-contained for the model', async () => {
+  appendReply = (options) => options.fail({ errMsg: 'request:fail timeout' });
+  const uncertain = await appendEntry(validInput);
+  const retryKey = uncertain.structuredContent?.retryKey;
+  expect(typeof retryKey).toBe('string');
+  expect(uncertain.content[0]?.text).toContain('不要声称已记下');
+  expect(uncertain.content[0]?.text).toContain('错误码：UNAVAILABLE');
+  expect(uncertain.content[0]?.text).toContain(`原操作键：${String(retryKey)}`);
+
+  sessionReply = (options) => {
+    options.success({
+      statusCode: 403,
+      data: {
+        error: { code: 'FORBIDDEN', retryable: false },
+        requestId: 'req_2',
+      },
+    });
+  };
+  const denied = await appendEntry(validInput);
+  expect(denied.content[0]?.text).toContain('不要声称已记下');
+  expect(denied.content[0]?.text).toContain('错误码：FORBIDDEN');
+  expect(denied.content[0]?.text).not.toContain('原操作键');
+});
+
+it('keeps the retry key when a retry gets an expired session', async () => {
+  appendReply = (options) => options.fail({ errMsg: 'request:fail timeout' });
+  const first = await appendEntry(validInput);
+  const retryKey = first.structuredContent?.retryKey;
+  if (typeof retryKey !== 'string') throw new Error('pending key was not returned');
+
+  appendReply = (options) =>
+    options.success({
+      statusCode: 401,
+      data: {
+        error: { code: 'SESSION_EXPIRED', retryable: false },
+        requestId: 'req_session_expired',
+      },
+    });
+  const expired = await appendEntry({ ...validInput, operation: retryKey });
+  expect(expired).toMatchObject({
+    isError: true,
+    structuredContent: { code: 'SESSION_EXPIRED', retryKey },
+  });
+  expect(expired.content[0]?.text).toContain('保持原参数并用原操作键重试');
 });
 
 it('omits the today link for a backdated entry and releases keys on definitive failures', async () => {
@@ -333,10 +427,13 @@ it('reports session and local operation-key failures without appending', async (
       },
     });
   };
-  expect(await appendEntry(validInput)).toMatchObject({
+  const loginDenied = await appendEntry(validInput);
+  expect(loginDenied).toMatchObject({
     isError: true,
     structuredContent: { code: 'FORBIDDEN', retryable: false },
   });
+  expect(loginDenied.content[0]?.text).toContain('记录未提交');
+  expect(loginDenied.content[0]?.text).toContain('停止重试');
   expect(requests.every((request) => request.url.endsWith('/api/v1/session'))).toBe(true);
 
   requests = [];
@@ -367,6 +464,31 @@ it('reports session and local operation-key failures without appending', async (
   });
   expect(requests.some((request) => request.url.endsWith('/api/v1/entries/append'))).toBe(false);
   randomFails = false;
+});
+
+it('does not claim an unconfirmed retry is unsubmitted when login is forbidden', async () => {
+  appendReply = (options) => options.fail({ errMsg: 'request:fail timeout' });
+  const first = await appendEntry(validInput);
+  const retryKey = first.structuredContent?.retryKey;
+  if (typeof retryKey !== 'string') throw new Error('pending key was not returned');
+
+  sessionReply = (options) => {
+    options.success({
+      statusCode: 403,
+      data: {
+        error: { code: 'FORBIDDEN', retryable: false },
+        requestId: 'req_login_denied',
+      },
+    });
+  };
+  const denied = await appendEntry({ ...validInput, operation: retryKey });
+  expect(denied).toMatchObject({
+    isError: true,
+    structuredContent: { code: 'FORBIDDEN', retryKey },
+  });
+  expect(denied.content[0]?.text).toContain('原记录结果尚未确认');
+  expect(denied.content[0]?.text).toContain('停止重试');
+  expect(denied.content[0]?.text).not.toContain('记录未提交：当前会话没有写入权限');
 });
 
 it('refuses a new operation when unresolved pending keys reach capacity', async () => {
@@ -410,6 +532,8 @@ it('retains exact pending identity across lost receipts, account changes and ret
   const retry = { ...validInput, operation: key };
   const denied = await appendEntry(retry);
   expect(denied.content[0]?.text).toContain('尚未确认');
+  expect(denied.content[0]?.text).toContain('停止重试');
+  expect(denied.content[0]?.text).not.toContain('用下面给出的原操作键重试');
   expect(denied.structuredContent).toMatchObject({ code: 'FORBIDDEN', retryKey: key });
   appendReply = (o) => o.success({ statusCode: 201, data: appendResponse });
   expect((await appendEntry(retry)).structuredContent.entryId).toBe(appendResponse.entryId);
@@ -758,6 +882,7 @@ it('surfaces local upload-state failures and second-cycle expiration', async () 
     retryable: false,
   });
   expect(typeof secondUploadExpired.structuredContent?.retryKey).toBe('string');
+  expect(secondUploadExpired.content[0]?.text).toContain('不要复用原操作键');
 
   uploadReply = (options, index) => {
     options.success({
@@ -874,6 +999,7 @@ it('replays the stored final append request after a lost receipt even when local
       entryId: appendResponse.entryId,
       day: appendResponse.day,
       path: '/pages/today/index',
+      linkText: '今天的日记',
     },
   });
   expect(uploads).toHaveLength(1);
@@ -912,6 +1038,7 @@ it('rejects changed, omitted or reordered attachments for a pending operation', 
   });
   expect(changed.structuredContent).toMatchObject({ code: 'KEY_CONFLICT', retryable: false });
   expect(changed.content[0]?.text).toContain('没有匹配');
+  expect(changed.content[0]?.text).toContain(`原操作键：${key}`);
   const reordered = await appendEntry({
     ...validInput,
     text: '附件变化测试。',
@@ -1033,7 +1160,8 @@ it('isolates attachment operation state across accounts and restores it on retur
     operation: keyA,
   });
   expect(cross.structuredContent).toMatchObject({ code: 'KEY_CONFLICT' });
-  expect(cross.structuredContent?.retryKey).toBeUndefined();
+  expect(cross.structuredContent).toMatchObject({ code: 'KEY_CONFLICT', retryKey: keyA });
+  expect(cross.content[0]?.text).toContain(`原操作键：${keyA}`);
 
   sessionReply = (options) => options.success({ statusCode: 200, data: sessionResponse });
   uploadReply = (options, index) => {
@@ -1098,6 +1226,11 @@ it('fails closed when pending state disappears or loses its final request', asyn
     });
     expect(vanished.structuredContent).toMatchObject({ code: 'KEY_CONFLICT' });
     expect(vanished.content[0]?.text).toContain('没有匹配');
+    expect(
+      vanished.content[0]?.text.includes(
+        `原操作键：${String(vanished.structuredContent?.retryKey)}`,
+      ),
+    ).toBe(true);
   } finally {
     restoreWx();
   }

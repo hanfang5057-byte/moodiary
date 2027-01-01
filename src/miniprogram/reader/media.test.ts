@@ -453,9 +453,13 @@ it('builds media and entry views with placeholders, grids and overlays', () => {
     media: [],
   };
   expect(toEntryMediaView(emptyEntry, controller, 300)).toMatchObject({
+    timeLabel: '时间未记',
     images: [],
     others: [],
   });
+  expect(toEntryMediaView({ ...emptyEntry, time: '09:30' }, controller, 300).timeLabel).toBe(
+    '记录于 09:30',
+  );
   const one = toEntryMediaView(
     { ...emptyEntry, media: [image, video, audio, file] },
     controller,

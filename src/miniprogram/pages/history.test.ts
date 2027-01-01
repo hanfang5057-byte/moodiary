@@ -287,6 +287,7 @@ it('keeps calendar selection, marks and previews across navigation and midnight'
   expect(p.data).toMatchObject({
     day,
     caption: '12 月 24 日 · 星期四',
+    timeLabel: '记录于 08:12',
     text: entry.text,
     count: 1,
   });
@@ -463,6 +464,7 @@ it('retains search input, paginates, resets stale cursors and cancels cleared re
   reply('search', ok({ items: [entry], next: 'cursor' }));
   await p.submit();
   expect(p.data.input).toBe('白色狗');
+  expect(p.data.rows[0]?.timeLabel).toBe('记录于 08:12');
   expect(p.data.rows[0]?.parts[1]?.hit).toBe(true);
   expect(p.data.rows[0]?.url).toBe('/pages/detail/index?day=2026-12-24&anchor=1-id');
   reply('search', stale);

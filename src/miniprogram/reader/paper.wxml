@@ -32,7 +32,7 @@
  </view>
 </template>
 <template name="entry">
- <view class="time">{{item.time === null ? '时间未记' : item.time}}</view>
+ <view class="time">{{item.timeLabel}}</view>
  <view class="body" style="{{textStyle}}"><text wx:if="{{!item.parts}}">{{item.text}}</text><block wx:else><text wx:for="{{item.parts}}" wx:for-item="part" wx:key="index" class="{{part.hit?'mark':''}}">{{part.value}}</text></block></view>
  <view wx:if="{{item.images && (item.images.length || item.others.length)}}" class="entry-media">
   <view wx:if="{{item.images.length === 1}}" class="media-single" bindtap="onMediaOpen" data-entry-id="{{item.entryId}}" data-media-id="{{item.images[0].id}}">

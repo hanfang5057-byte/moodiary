@@ -8,6 +8,8 @@ import { z } from 'zod';
 function json(path: string): unknown {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
+const SKILL_MAX_BYTES = 16_000;
+const MCP_MAX_BYTES = 24_000;
 const { miniprogramRoot: root } = z
   .object({
     miniprogramRoot: z.literal('dist/miniprogram/'),
@@ -223,9 +225,26 @@ const expectedSkills = [
 ];
 for (const expected of expectedSkills) {
   const skillRoot = join(root, expected.path);
+  assert.ok(
+    readFileSync(join(skillRoot, 'SKILL.md')).byteLength <= SKILL_MAX_BYTES,
+    `${expected.path}/SKILL.md 超过 16000 字节`,
+  );
+  const mcpConfig = z
+    .object({ apis: z.array(z.record(z.string(), z.unknown())).min(1) })
+    .parse(json(join(skillRoot, 'mcp.json')));
+  const sizedMcp = JSON.stringify({
+    ...mcpConfig,
+    apis: mcpConfig.apis.map((api) =>
+      Object.fromEntries(Object.entries(api).filter(([key]) => key !== 'outputSchema')),
+    ),
+  }).replace(/\s+/g, '');
+  assert.ok(
+    Buffer.byteLength(sizedMcp, 'utf8') <= MCP_MAX_BYTES,
+    `${expected.path}/mcp.json 超过 24000 字节`,
+  );
   const { apis } = z
     .object({ apis: z.array(z.object({ name: z.string().min(1) })).min(1) })
-    .parse(json(join(skillRoot, 'mcp.json')));
+    .parse(mcpConfig);
   assert.deepEqual(
     apis.map((api) => api.name),
     expected.apis,

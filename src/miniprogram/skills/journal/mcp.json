@@ -18,7 +18,10 @@
           },
           "text": {
             "type": "string",
-            "description": "以用户口吻轻润色后的日记正文。理顺语序，去掉记录指令，保留事实、语气和不确定性，不添加感想。要求照录时保留原句，重试时复用首次成稿。去首尾空白后 1–5000 个 Unicode 码点"
+            "minLength": 1,
+            "maxLength": 5000,
+            "pattern": "\\S",
+            "description": "以用户口吻轻润色后的纯文本日记正文，不含首尾空白，1–5000 个 Unicode 码点。理顺语序，去掉记录指令，保留事实、语气和不确定性，不添加感想。要求照录时保留原句，重试时复用首次成稿。"
           },
           "image1": {
             "type": "string",
@@ -129,7 +132,14 @@
             "type": "string"
           },
           "path": {
-            "type": "string"
+            "type": "string",
+            "format": "page-link",
+            "x-link-text-field": "linkText",
+            "description": "仅今天记录返回，用于在回复中提供「今天」阅读页链接。"
+          },
+          "linkText": {
+            "type": "string",
+            "description": "阅读页链接的展示文字。"
           },
           "retryKey": {
             "type": "string"
