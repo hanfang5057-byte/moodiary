@@ -307,6 +307,10 @@ export class MediaController {
     this.api = api;
     this.apiGeneration += 1;
     this.pending.clear();
+    for (const [mediaId, state] of this.states) {
+      if (state.phase !== 'loading') continue;
+      this.update(mediaId, { phase: 'idle', error: '' });
+    }
     this.suspendAudio();
   }
 
@@ -354,16 +358,11 @@ export class MediaController {
     if (task !== undefined && this.pending.get(mediaId) === task) this.pending.delete(mediaId);
   }
 
-  private load(media: MediaRef): Promise<string | null> {
+  private load(media: MediaRef, api: MediaApi): Promise<string | null> {
     const existing = this.pending.get(media.id);
     if (existing !== undefined) return existing;
     const current = this.stateOf(media.id);
     if (current.phase === 'ready' && current.src !== '') return Promise.resolve(current.src);
-    const api = this.api;
-    if (api === null) {
-      this.update(media.id, { phase: 'error', error: '网络暂时不可用，请稍后重试' });
-      return Promise.resolve(null);
-    }
     const epoch = this.epoch;
     const apiGeneration = this.apiGeneration;
     const isCurrent = () => epoch === this.epoch && apiGeneration === this.apiGeneration;
@@ -434,15 +433,18 @@ export class MediaController {
   }
 
   ensureVisible(mediaList: readonly MediaRef[]): void {
+    const api = this.api;
+    if (api === null) return;
     for (const media of mediaList) {
       if (media.kind !== 'image') continue;
       if (this.stateOf(media.id).phase !== 'idle') continue;
-      this.track(this.load(media));
+      this.track(this.load(media, api));
     }
   }
 
   async preview(mediaList: readonly MediaRef[], selectedId: string): Promise<void> {
-    if (this.api === null) return;
+    const api = this.api;
+    if (api === null) return;
     const candidates = mediaList.filter(
       (media): media is MediaRef & { readonly kind: 'image' | 'video' } =>
         media.kind === 'image' || media.kind === 'video',
@@ -454,7 +456,7 @@ export class MediaController {
       readonly type: 'image' | 'video';
     }> = [];
     for (const media of candidates) {
-      const url = await this.load(media);
+      const url = await this.load(media, api);
       if (!this.isCurrent(token)) return;
       if (url !== null) {
         ready.push({ id: media.id, url, type: media.kind });
@@ -469,9 +471,10 @@ export class MediaController {
   }
 
   async openFile(media: MediaRef): Promise<void> {
-    if (this.api === null) return;
+    const api = this.api;
+    if (api === null) return;
     const token = this.token();
-    const path = await this.load(media);
+    const path = await this.load(media, api);
     if (path === null || !this.isCurrent(token)) return;
     wx.openDocument({
       filePath: path,
@@ -543,7 +546,8 @@ export class MediaController {
   }
 
   async toggleAudio(media: MediaRef): Promise<void> {
-    if (this.api === null) return;
+    const api = this.api;
+    if (api === null) return;
     if (this.audioId === media.id && this.audio !== null) {
       if (this.stateOf(media.id).playing) this.audio.pause();
       else this.audio.play();
@@ -553,7 +557,7 @@ export class MediaController {
     const request = this.audioRequest;
     const token = this.token();
     this.stopCurrentAudio();
-    const path = await this.load(media);
+    const path = await this.load(media, api);
     if (path === null || request !== this.audioRequest || !this.isCurrent(token)) return;
     const context = this.createAudio(media.id);
     this.speed = 1;

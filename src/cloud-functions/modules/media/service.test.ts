@@ -154,7 +154,7 @@ function baseFakes(
         sha256Bytes: (value: Uint8Array) => `bytes:${value.length}`,
       },
       ids: {
-        newId: () => {
+        newId: (): string => {
           idCalls += 1;
           return idCalls === 1 ? mediaId : objectId;
         },
@@ -247,6 +247,10 @@ it('rejects invalid size, names, cleanup, lookup and media types before storing'
   );
   expect(await upload(failedPut, png)).toStrictEqual(err('UNAVAILABLE'));
   expect(failedPut.spies.commitUpload).not.toHaveBeenCalled();
+  expect(failedPut.spies.stageObject).toHaveBeenCalled();
+  expect(failedPut.spies.markObjectDeleting).not.toHaveBeenCalled();
+  expect(failedPut.spies.remove).not.toHaveBeenCalled();
+  expect(failedPut.spies.acknowledgeCleanup).not.toHaveBeenCalled();
 });
 
 it('stores every media kind with its validated metadata and expires the upload', async () => {
@@ -547,4 +551,42 @@ it('does not write an object when staging or inspection fails', async () => {
   expect(await upload(stageFails, png)).toStrictEqual(err('SESSION_EXPIRED'));
   expect(stageFails.spies.put).not.toHaveBeenCalled();
   expect(stageFails.spies.commitUpload).not.toHaveBeenCalled();
+});
+
+it('keeps staging after an uncertain put and reclaims the late object later', async () => {
+  let cleanupCalls = 0;
+  let putCalls = 0;
+  let idCalls = 0;
+  const lateObjectKey = 'media/id-2/original';
+  const fakes = baseFakes(
+    {
+      cleanupExpired: vi.fn<MediaStore['cleanupExpired']>(() => {
+        cleanupCalls += 1;
+        return Promise.resolve(ok({ objectKeys: cleanupCalls === 1 ? [] : [lateObjectKey] }));
+      }),
+    },
+    {
+      put: vi.fn<ObjectStore['put']>(() => {
+        putCalls += 1;
+        return Promise.resolve(putCalls === 1 ? err<ErrorCode>('UNAVAILABLE') : ok(undefined));
+      }),
+    },
+  );
+  fakes.deps.ids = {
+    newId: () => {
+      idCalls += 1;
+      return `id-${idCalls}`;
+    },
+  };
+  expect(await upload(fakes, png)).toStrictEqual(err('UNAVAILABLE'));
+  expect(fakes.spies.markObjectDeleting).not.toHaveBeenCalled();
+  expect(fakes.spies.remove).not.toHaveBeenCalled();
+  expect(fakes.spies.acknowledgeCleanup).not.toHaveBeenCalled();
+
+  expect(await upload(fakes, png)).toMatchObject({ ok: true });
+  expect(fakes.calls).toContain(`delete:${lateObjectKey}`);
+  expect(fakes.spies.acknowledgeCleanup).toHaveBeenCalledWith({
+    accountKey,
+    objectKey: lateObjectKey,
+  });
 });

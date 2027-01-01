@@ -5,14 +5,27 @@
 CREATE TABLE IF NOT EXISTS public.media_cleanup (
   owner uuid NOT NULL REFERENCES public.accounts(id) ON DELETE CASCADE,
   object_key text NOT NULL,
-  state text NOT NULL CHECK (state IN ('staging', 'deleting')),
+  state text NOT NULL CHECK (state IN ('staging', 'deleting', 'deleted')),
   expires_at timestamptz NOT NULL,
+  media_id uuid,
+  operation_id text,
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (owner, object_key)
 );
 
+ALTER TABLE public.media_cleanup
+  ADD COLUMN IF NOT EXISTS media_id uuid,
+  ADD COLUMN IF NOT EXISTS operation_id text;
+ALTER TABLE public.media_cleanup
+  DROP CONSTRAINT IF EXISTS media_cleanup_state_check;
+ALTER TABLE public.media_cleanup
+  ADD CONSTRAINT media_cleanup_state_check
+  CHECK (state IN ('staging', 'deleting', 'deleted'));
+
 CREATE INDEX IF NOT EXISTS media_cleanup_owner_state_idx
   ON public.media_cleanup (owner, state);
+CREATE INDEX IF NOT EXISTS media_cleanup_owner_media_idx
+  ON public.media_cleanup (owner, media_id);
 
 ALTER TABLE public.media_cleanup ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.media_cleanup FROM PUBLIC, anon, authenticated, service_role;
@@ -311,7 +324,7 @@ BEGIN
     RAISE EXCEPTION 'SESSION_EXPIRED';
   END IF;
   FOR m IN
-    SELECT md.id
+    SELECT md.id, md.operation_id
     FROM public.media md
     WHERE md.owner = p_account_id
       AND md.entry_id IS NULL
@@ -319,9 +332,20 @@ BEGIN
   LOOP
     v_key := public.p2_helper_media_delete(m.id);
     IF v_key IS NOT NULL THEN
-      INSERT INTO public.media_cleanup (owner, object_key, state, expires_at)
-      VALUES (p_account_id, v_key, 'deleting', p_now)
-      ON CONFLICT (owner, object_key) DO NOTHING;
+      INSERT INTO public.media_cleanup (
+        owner,
+        object_key,
+        state,
+        expires_at,
+        media_id,
+        operation_id
+      )
+      VALUES (p_account_id, v_key, 'deleting', p_now, m.id, m.operation_id)
+      ON CONFLICT (owner, object_key) DO UPDATE
+      SET state = 'deleting',
+          expires_at = LEAST(public.media_cleanup.expires_at, EXCLUDED.expires_at),
+          media_id = EXCLUDED.media_id,
+          operation_id = EXCLUDED.operation_id;
     END IF;
   END LOOP;
   FOR r IN
@@ -429,11 +453,174 @@ BEGIN
   IF NOT v_found THEN
     RAISE EXCEPTION 'SESSION_EXPIRED';
   END IF;
-  DELETE FROM public.media_cleanup
+  UPDATE public.media_cleanup
+  SET state = 'deleted'
   WHERE owner = p_account_id
     AND object_key = p_object_key
     AND state = 'deleting';
   RETURN true;
+END;
+$function$;
+
+
+CREATE OR REPLACE FUNCTION public.p2_media_expired_evidence(
+  p_account_id uuid,
+  p_operation_key text,
+  p_media_id uuid
+)
+RETURNS boolean
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  r record;
+  v_found boolean := false;
+BEGIN
+  FOR r IN
+    SELECT mc.state
+    FROM public.media_cleanup mc
+    WHERE mc.owner = p_account_id
+      AND mc.media_id = p_media_id
+      AND mc.operation_id = p_operation_key
+      AND mc.state IN ('deleting', 'deleted')
+  LOOP
+    v_found := true;
+  END LOOP;
+  RETURN v_found;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.p1_append(
+  p_account_id uuid,
+  p_operation_key text,
+  p_request_digest text,
+  p_day date,
+  p_local_time time,
+  p_text text,
+  p_recorded_at timestamptz,
+  p_media_ids uuid[]
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  r record;
+  v_found boolean := false;
+  v_zone text;
+  v_receipt_found boolean := false;
+  v_receipt_digest text;
+  v_receipt_response jsonb;
+  v_i integer;
+  v_j integer;
+  v_seq bigint;
+  v_entry_id uuid;
+  v_response jsonb;
+BEGIN
+  FOR r IN
+    SELECT a.zone
+    FROM public.accounts a
+    WHERE a.id = p_account_id
+    FOR UPDATE
+  LOOP
+    v_found := true;
+    v_zone := r.zone;
+  END LOOP;
+  IF NOT v_found THEN
+    RAISE EXCEPTION 'SESSION_EXPIRED';
+  END IF;
+  FOR r IN
+    SELECT rc.request_digest, rc.response
+    FROM public.receipts rc
+    WHERE rc.owner = p_account_id
+      AND rc.operation = 'append'
+      AND rc.idempotency_key = p_operation_key
+  LOOP
+    v_receipt_found := true;
+    v_receipt_digest := r.request_digest;
+    v_receipt_response := r.response;
+  END LOOP;
+  IF v_receipt_found THEN
+    IF v_receipt_digest <> p_request_digest THEN
+      RAISE EXCEPTION 'KEY_CONFLICT';
+    END IF;
+    RETURN v_receipt_response;
+  END IF;
+  IF p_day > (p_recorded_at AT TIME ZONE v_zone)::date THEN
+    RAISE EXCEPTION 'INVALID_INPUT';
+  END IF;
+  IF p_media_ids IS NOT NULL AND cardinality(p_media_ids) > 0 THEN
+    IF cardinality(p_media_ids) > 9 THEN
+      RAISE EXCEPTION 'INVALID_INPUT';
+    END IF;
+    FOR v_i IN 1..cardinality(p_media_ids) LOOP
+      FOR v_j IN (v_i + 1)..cardinality(p_media_ids) LOOP
+        IF p_media_ids[v_i] = p_media_ids[v_j] THEN
+          RAISE EXCEPTION 'INVALID_INPUT';
+        END IF;
+      END LOOP;
+      v_found := false;
+      FOR r IN
+        SELECT m.operation_id, m.entry_id, m.expires_at
+        FROM public.media m
+        WHERE m.id = p_media_ids[v_i] AND m.owner = p_account_id
+      LOOP
+        v_found := true;
+        IF r.operation_id <> p_operation_key THEN
+          RAISE EXCEPTION 'KEY_CONFLICT';
+        END IF;
+        IF r.entry_id IS NOT NULL THEN
+          RAISE EXCEPTION 'KEY_CONFLICT';
+        END IF;
+        IF r.expires_at <= p_recorded_at THEN
+          RAISE EXCEPTION 'EXPIRED';
+        END IF;
+      END LOOP;
+      IF NOT v_found THEN
+        IF public.p2_media_expired_evidence(
+          p_account_id,
+          p_operation_key,
+          p_media_ids[v_i]
+        ) THEN
+          RAISE EXCEPTION 'EXPIRED';
+        END IF;
+        RAISE EXCEPTION 'NOT_FOUND';
+      END IF;
+    END LOOP;
+  END IF;
+  v_seq := public.p1_helper_account_bump_seq(p_account_id);
+  v_entry_id := public.p1_helper_entry_insert(
+    p_account_id,
+    p_day,
+    p_local_time,
+    p_text,
+    p_recorded_at,
+    v_seq
+  );
+  IF p_media_ids IS NOT NULL AND cardinality(p_media_ids) > 0 THEN
+    FOR v_i IN 1..cardinality(p_media_ids) LOOP
+      UPDATE public.media
+      SET entry_id = v_entry_id, ordinal = v_i - 1
+      WHERE id = p_media_ids[v_i] AND owner = p_account_id;
+    END LOOP;
+  END IF;
+  v_response := jsonb_build_object(
+    'entryId', v_entry_id::text,
+    'day', to_char(p_day, 'YYYY-MM-DD'),
+    'recordedAt', to_char(p_recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'version', 'v_' || v_seq::text
+  );
+  PERFORM public.p1_helper_receipt_insert(
+    p_account_id,
+    'append',
+    p_operation_key,
+    p_request_digest,
+    v_response
+  );
+  RETURN v_response;
 END;
 $function$;
 
@@ -455,3 +642,7 @@ REVOKE ALL ON FUNCTION public.p2_media_cleanup_ack(uuid, text) FROM PUBLIC, anon
 GRANT EXECUTE ON FUNCTION public.p2_media_stage_object(uuid, text, timestamptz) TO service_role;
 GRANT EXECUTE ON FUNCTION public.p2_media_cleanup_mark(uuid, text, timestamptz) TO service_role;
 GRANT EXECUTE ON FUNCTION public.p2_media_cleanup_ack(uuid, text) TO service_role;
+
+REVOKE ALL ON FUNCTION public.p2_media_expired_evidence(uuid, text, uuid) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.p1_append(uuid, text, text, date, time, text, timestamptz, uuid[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.p1_append(uuid, text, text, date, time, text, timestamptz, uuid[]) TO service_role;

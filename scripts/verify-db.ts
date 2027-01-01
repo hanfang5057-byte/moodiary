@@ -274,6 +274,11 @@ try {
     array['${media2}']::uuid[]
   )`);
   assert.ok(mediaReceipt?.entryId);
+  const mediaReplay = await json<{ entryId: string }>(`p1_append(
+    '${a}', 'op_media_a', 'dg_append_media', '2029-12-31', null, '带媒体', '${mediaNow}',
+    array['${media2}']::uuid[]
+  )`);
+  assert.equal(mediaReplay?.entryId, mediaReceipt.entryId);
   const target = await json<{ objectKey: string; mime: string; hasThumb: boolean }>(
     `p2_media_read_target('${a}','${media2}')`,
   );
@@ -335,6 +340,31 @@ try {
   assert.deepEqual(await json<string[]>(`p2_media_cleanup('${a}','2031-01-01T00:00:00Z')`), [
     `media/${mediaExpired}/original`,
   ]);
+  await assert.rejects(
+    db.query(
+      `select p1_append('${a}','op_media_expired','dg','2029-12-31',null,'过期','2030-01-03T00:00:00Z',array['${mediaExpired}']::uuid[])`,
+    ),
+    /EXPIRED/,
+  );
+  await assert.rejects(
+    db.query(
+      `select p1_append('${a}','op_other','dg','2029-12-31',null,'过期','2030-01-03T00:00:00Z',array['${mediaExpired}']::uuid[])`,
+    ),
+    /NOT_FOUND/,
+  );
+  assert.equal(await json(`p2_media_cleanup_ack('${a}','media/${mediaExpired}/original')`), true);
+  await assert.rejects(
+    db.query(
+      `select p1_append('${a}','op_media_expired','dg','2029-12-31',null,'过期','2030-01-03T00:00:00Z',array['${mediaExpired}']::uuid[])`,
+    ),
+    /EXPIRED/,
+  );
+  await db.exec('reset role');
+  assert.equal(
+    await scalar(`select count(*)::text as id from entries where owner='${a}'`),
+    entriesBeforeExpired,
+  );
+  await db.exec('set role service_role');
   const mediaBCommit = await commitMedia(b, 'up_b_1', 'dg_b_1', mediaB, 'op_b_media', mediaExpires);
   assert.equal(mediaBCommit.rows[0]?.result.created, true);
   await assert.rejects(

@@ -153,7 +153,8 @@ export async function uploadMedia(
   if (!staged.ok) return err(staged.error);
   const put = await deps.objects.put(objectKey, input.bytes);
   if (!put.ok) {
-    await abandonStagedObject(deps, principal.accountKey, objectKey, now);
+    // A failed put may still land later. Keep the staging row so later cleanup
+    // can delete and acknowledge the object once the outcome is definitive.
     return err(put.error);
   }
   const commit = await deps.store.commitUpload({

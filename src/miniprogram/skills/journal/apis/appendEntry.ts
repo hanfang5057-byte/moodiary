@@ -155,6 +155,40 @@ function fileDisplayName(path: string): string {
   return base.length === 0 ? '附件' : base;
 }
 
+function fileDigest(path: string): Promise<string | null> {
+  if (typeof wx.getFileSystemManager !== 'function') return Promise.resolve(null);
+  const manager = wx.getFileSystemManager();
+  return new Promise((resolve) => {
+    try {
+      manager.getFileInfo({
+        filePath: path,
+        digestAlgorithm: 'sha256',
+        success(result) {
+          resolve(
+            typeof result.digest === 'string' && result.digest.length > 0 ? result.digest : null,
+          );
+        },
+        fail() {
+          resolve(null);
+        },
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function withAttachmentDigests(
+  attachments: readonly PendingAttachment[],
+): Promise<PendingAttachment[]> {
+  return Promise.all(
+    attachments.map(async (attachment) => {
+      const digest = await fileDigest(attachment.path);
+      return digest === null ? attachment : { ...attachment, digest };
+    }),
+  );
+}
+
 function successResult(appended: AppendEntryResponse, today: string): ToolResult {
   const structuredContent: Record<string, unknown> = {
     entryId: appended.entryId,
@@ -274,6 +308,28 @@ async function submitAppend(context: SubmitContext): Promise<ToolResult> {
       return failure(appended.error.code);
     }
 
+    if (state.uploadAttempt > 0 && attachments.length > 0) {
+      const digestMismatch = attachments.some((attachment) => {
+        const stored = state.attachments.find(
+          (item) =>
+            item.slot === attachment.slot &&
+            item.path === attachment.path &&
+            item.name === attachment.name,
+        );
+        return (
+          stored?.digest === undefined ||
+          attachment.digest === undefined ||
+          stored.digest !== attachment.digest
+        );
+      });
+      if (digestMismatch) {
+        return keep(
+          'KEY_CONFLICT',
+          '记录未提交：附件内容已变化或无法核对，不能复用原操作键。请确认后使用新的操作重新记录。',
+        );
+      }
+    }
+
     const confirmed = [...state.mediaIds];
     for (const [index, attachment] of attachments.entries()) {
       if (index < confirmed.length) continue;
@@ -374,6 +430,7 @@ export async function appendEntry(input: unknown = {}): Promise<ToolResult> {
     return failure('UNAVAILABLE', '记录未提交：说一句日记服务地址尚未配置，当前无法记录。');
   }
   const api = createApiClient({ baseUrl: SERVICE_API_BASE });
+  const digestedAttachments = await withAttachmentDigests(attachments);
   const { operation: intent } = parsedInput.data;
   const explicitKey = intent !== undefined && intent !== 'new' ? intent : null;
   const retry = explicitKey !== null;
@@ -389,7 +446,7 @@ export async function appendEntry(input: unknown = {}): Promise<ToolResult> {
     session: session.value,
     requestId: session.requestId,
     request: parsed.value,
-    attachments,
+    attachments: digestedAttachments,
     intent,
     retry,
   };
@@ -397,7 +454,7 @@ export async function appendEntry(input: unknown = {}): Promise<ToolResult> {
     return submitAppend(context);
   }
   const coordinatorKey = context.account + '\u0000' + explicitKey;
-  const identity = operationFingerprint(context.request, attachments);
+  const identity = operationFingerprint(context.request, digestedAttachments);
   const existing = inFlightAppends.get(coordinatorKey);
   if (existing !== undefined) {
     return existing.identity === identity

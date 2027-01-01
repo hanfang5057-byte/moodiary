@@ -386,10 +386,10 @@ it('routes nearby entries to the controller and builds media patches', () => {
   const controller = new MediaController();
   controller.setChangeListener((id, state) => changes.push({ id, state }));
   controller.ensureVisible([image]);
-  expect(changes).toHaveLength(1);
+  expect(changes).toStrictEqual([]);
   controller.setChangeListener(undefined);
   controller.ensureVisible([makeImage('b')]);
-  expect(changes).toHaveLength(1);
+  expect(changes).toStrictEqual([]);
 });
 
 it('builds media and entry views with placeholders, grids and overlays', () => {
@@ -551,11 +551,9 @@ it('loads visible images once, validates downloads and cleans temporary files', 
   const audio = makeAudio('s');
   controller.ensureVisible([audio, image]);
   await flush();
-  expect(controller.stateOf('a')).toMatchObject({
-    phase: 'error',
-    error: '网络暂时不可用，请稍后重试',
-  });
+  expect(controller.stateOf('a')).toStrictEqual(IDLE_MEDIA_STATE);
   expect(downloadCalls).toStrictEqual([]);
+  expect(changes).toStrictEqual([]);
   controller.setApi(api);
   controller.reset();
   statSize = 100;
@@ -1037,4 +1035,48 @@ it('pauses native media actions while the session is unavailable', async () => {
   expect(previews).toStrictEqual([]);
   expect(openedFiles).toStrictEqual([]);
   expect(contexts).toStrictEqual([]);
+});
+
+it('restarts canceled image loading after same-account API replacement', async () => {
+  const controller = new MediaController();
+  controller.setApi(api);
+  const image = makeImage('a');
+  const first = deferred<ApiResult<DownloadedMedia>>();
+  const second = deferred<ApiResult<DownloadedMedia>>();
+  let call = 0;
+  downloadImpl = () => {
+    call += 1;
+    return call === 1 ? first.promise : second.promise;
+  };
+  controller.ensureVisible([image]);
+  await flush();
+  expect(controller.stateOf('a').phase).toBe('loading');
+
+  controller.setApi(null);
+  expect(controller.stateOf('a')).toMatchObject({ phase: 'idle', error: '' });
+  controller.ensureVisible([image]);
+  await flush();
+  expect(downloadCalls).toHaveLength(1);
+
+  controller.setApi(api);
+  controller.ensureVisible([image]);
+  await flush();
+  expect(downloadCalls).toHaveLength(2);
+  expect(controller.stateOf('a').phase).toBe('loading');
+  second.resolve({
+    ok: true,
+    value: { tempFilePath: '/tmp/new-a', contentType: 'image/jpeg', contentLength: 100 },
+  });
+  await flush();
+  expect(controller.stateOf('a')).toMatchObject({ phase: 'ready', src: '/tmp/new-a' });
+
+  first.resolve({
+    ok: true,
+    value: { tempFilePath: '/tmp/old-a', contentType: 'image/jpeg', contentLength: 100 },
+  });
+  await flush();
+  expect(controller.stateOf('a')).toMatchObject({ phase: 'ready', src: '/tmp/new-a' });
+  expect(unlinked).toContain('/tmp/old-a');
+  expect(unlinked).not.toContain('/tmp/new-a');
+  controller.reset();
 });

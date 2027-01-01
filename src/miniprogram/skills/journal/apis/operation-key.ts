@@ -13,6 +13,7 @@ const attachmentSchema = z.strictObject({
   slot: z.string().min(1).max(16),
   path: z.string().min(1).max(1024),
   name: z.string().min(1).max(1024),
+  digest: z.string().min(1).max(128).optional(),
 });
 
 const pendingOperationSchema = z.strictObject({
@@ -32,6 +33,7 @@ export interface PendingAttachment {
   readonly slot: string;
   readonly path: string;
   readonly name: string;
+  readonly digest?: string | undefined;
 }
 
 type PendingOperation = z.infer<typeof pendingOperationSchema>;

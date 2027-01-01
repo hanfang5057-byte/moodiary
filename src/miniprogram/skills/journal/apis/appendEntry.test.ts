@@ -57,6 +57,10 @@ let failStorageWriteAt: number | null = null;
 let randomFails = false;
 let randomCounter = 0;
 let uploadThrows = false;
+let digestFails = false;
+let digestThrows = false;
+let emptyDigest = false;
+const fileDigests = new Map<string, string>();
 let uploadReply: (options: UploadOptions, index: number) => void = (options, index) => {
   options.success({
     statusCode: 201,
@@ -115,6 +119,27 @@ const original = {
     }
     storage.set(key, value);
   },
+  getFileSystemManager() {
+    return {
+      getFileInfo(options: {
+        filePath: string;
+        digestAlgorithm?: string;
+        success(result: { digest: string }): void;
+        fail(error: { errMsg: string }): void;
+      }) {
+        if (digestThrows) throw new Error('getFileInfo:throw');
+        if (digestFails) {
+          options.fail({ errMsg: 'getFileInfo:fail' });
+          return;
+        }
+        options.success({
+          digest: emptyDigest
+            ? ''
+            : (fileDigests.get(options.filePath) ?? 'digest:' + options.filePath),
+        });
+      },
+    };
+  },
   getRandomValues(options: {
     length: number;
     success(result: { randomValues: ArrayBuffer }): void;
@@ -145,6 +170,10 @@ beforeEach(() => {
   randomCounter = 0;
   loginFails = false;
   uploadThrows = false;
+  digestFails = false;
+  digestThrows = false;
+  emptyDigest = false;
+  fileDigests.clear();
   uploadReply = (options, index) => {
     options.success({
       statusCode: 201,
@@ -1330,7 +1359,7 @@ it('rejects a concurrent retry with a different identity and contains unexpected
     image1: '/tmp/a.jpg',
     operation: key,
   });
-  for (let index = 0; index < 10; index += 1) await Promise.resolve();
+  for (let index = 0; index < 30; index += 1) await Promise.resolve();
   if (held.options === null) throw new Error('append request was not held');
   const different = await appendEntry({
     ...validInput,
@@ -1403,4 +1432,125 @@ it('reuses confirmed attachment uploads when retrying the remaining slots', asyn
   expect(JSON.parse(requests.at(-1)?.data ?? '{}')).toMatchObject({
     mediaIds: ['media-first-0', 'media-second-2'],
   });
+});
+
+it('rejects changed attachment bytes after upload attempt rotation', async () => {
+  uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
+  const initial = await appendEntry({
+    ...validInput,
+    text: '附件内容变化测试。',
+    image1: '/tmp/a.jpg',
+  });
+  const key = initial.structuredContent?.retryKey;
+  if (typeof key !== 'string') throw new Error('pending key was not returned');
+
+  let calls = 0;
+  uploadReply = (options) => {
+    calls += 1;
+    if (calls === 1) {
+      options.success(uploadError(410, 'EXPIRED', false));
+      return;
+    }
+    options.success(uploadError(503, 'UNAVAILABLE', true));
+  };
+  const rotated = await appendEntry({
+    ...validInput,
+    text: '附件内容变化测试。',
+    image1: '/tmp/a.jpg',
+    operation: key,
+  });
+  expect(rotated.structuredContent).toMatchObject({ code: 'UNAVAILABLE', retryKey: key });
+  const uploadCount = uploads.length;
+
+  fileDigests.set('/tmp/a.jpg', 'changed-digest');
+  uploadReply = (options, index) => {
+    options.success({ statusCode: 201, data: mediaResponse(`media-changed-${index}`) });
+  };
+  appendReply = (options) => options.success({ statusCode: 201, data: appendResponse });
+  const rejected = await appendEntry({
+    ...validInput,
+    text: '附件内容变化测试。',
+    image1: '/tmp/a.jpg',
+    operation: key,
+  });
+  expect(rejected.structuredContent).toMatchObject({ code: 'KEY_CONFLICT', retryKey: key });
+  expect(rejected.content[0]?.text).toContain('附件内容已变化');
+  expect(uploads).toHaveLength(uploadCount);
+});
+
+it('rejects rotation when the original attachment digest cannot be verified', async () => {
+  digestFails = true;
+  uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
+  const initial = await appendEntry({
+    ...validInput,
+    text: '摘要不可用测试。',
+    image1: '/tmp/a.jpg',
+  });
+  const key = initial.structuredContent?.retryKey;
+  if (typeof key !== 'string') throw new Error('pending key was not returned');
+  const uploadCount = uploads.length;
+
+  digestFails = false;
+  uploadReply = (options) => options.success(uploadError(410, 'EXPIRED', false));
+  const rejected = await appendEntry({
+    ...validInput,
+    text: '摘要不可用测试。',
+    image1: '/tmp/a.jpg',
+    operation: key,
+  });
+  expect(rejected.structuredContent).toMatchObject({ code: 'KEY_CONFLICT', retryKey: key });
+  expect(rejected.content[0]?.text).toContain('附件内容已变化或无法核对');
+  expect(uploads).toHaveLength(uploadCount + 1);
+});
+
+it('does not rotate or reupload for an arbitrary NOT_FOUND append result', async () => {
+  appendReply = (options) => options.fail({ errMsg: 'timeout' });
+  const initial = await appendEntry({
+    ...validInput,
+    text: '任意未找到测试。',
+    image1: '/tmp/a.jpg',
+  });
+  const key = initial.structuredContent?.retryKey;
+  if (typeof key !== 'string') throw new Error('pending key was not returned');
+  const uploadCount = uploads.length;
+
+  appendReply = (options) => options.success(requestError(404, 'NOT_FOUND', false));
+  const rejected = await appendEntry({
+    ...validInput,
+    text: '任意未找到测试。',
+    image1: '/tmp/a.jpg',
+    operation: key,
+  });
+  expect(rejected.structuredContent).toMatchObject({ code: 'NOT_FOUND', retryKey: key });
+  expect(rejected.content[0]?.text).toContain('尚未确认');
+  expect(uploads).toHaveLength(uploadCount);
+});
+
+it('allows initial uploads when file digests are unavailable', async () => {
+  const modes = ['fail', 'throw', 'empty'] as const;
+  for (const mode of modes) {
+    if (mode === 'fail') digestFails = true;
+    if (mode === 'throw') digestThrows = true;
+    if (mode === 'empty') emptyDigest = true;
+    const result = await appendEntry({
+      ...validInput,
+      text: `摘要不可用首次上传-${mode}。`,
+      image1: `/tmp/${mode}.jpg`,
+    });
+    expect(result).toMatchObject({ isError: false });
+    digestFails = false;
+    digestThrows = false;
+    emptyDigest = false;
+  }
+  vi.stubGlobal('wx', { ...original, getFileSystemManager: undefined });
+  try {
+    const result = await appendEntry({
+      ...validInput,
+      text: '缺少文件系统摘要接口。',
+      image1: '/tmp/no-fs.jpg',
+    });
+    expect(result).toMatchObject({ isError: false });
+  } finally {
+    restoreWx();
+  }
 });
