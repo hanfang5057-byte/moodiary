@@ -115,7 +115,7 @@ async function flush(): Promise<void> {
   }
 }
 
-it('reads account and today entries after exchanging a login code', async () => {
+it('reads today directly after login and rechecks the account on date mismatch', async () => {
   await import('./index.js');
   if (page === undefined) {
     throw new Error('today page was not registered');
@@ -130,12 +130,12 @@ it('reads account and today entries after exchanging a login code', async () => 
       Object.assign(context.data, patch);
     },
   };
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T04:00:00Z'));
   await registered.onLoad.call(context);
   expect(context.data.view.phase).toBe('ready');
   expect(context.data.view.entries).toStrictEqual([entry]);
   expect(requests.map((request) => new URL(request.url).pathname)).toStrictEqual([
     '/api/v1/session',
-    '/api/v1/account',
     '/api/v1/days/read',
   ]);
   for (const request of requests) {
@@ -145,6 +145,7 @@ it('reads account and today entries after exchanging a login code', async () => 
     );
   }
   await registered.onUnload.call(context);
+  clock.mockReturnValue(Date.parse('2026-12-29T04:00:00Z'));
 
   accountReply = (options) => {
     options.success({
@@ -197,6 +198,7 @@ it('reads account and today entries after exchanging a login code', async () => 
   await registered.onUnload.call(stale);
   request.success({ statusCode: 200, data: accountResponse });
   await loading;
+  clock.mockRestore();
   expect(stale.data.view.phase).toBe('loading');
   expect(requests.some((item) => item.url.endsWith('/api/v1/days/read'))).toBe(false);
 });

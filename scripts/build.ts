@@ -51,41 +51,90 @@ const makers = 'dist/makers';
 mkdirSync(join(makers, 'src/db/migrations'), { recursive: true });
 const gitBuild = process.argv.includes('--makers');
 
-// Bundle entries independently so independent WeChat packages never need a main-package chunk.
-for (const directory of ['miniprogram', 'cloud-functions/api', 'db/migrations']) {
-  const root = join('src', directory);
-  const client = directory === 'miniprogram';
-  if (client && gitBuild) continue;
-  for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
-    const input = join(root, file);
-    const output = join(
-      client ? 'dist' : makers,
-      directory === 'db/migrations' ? root : directory,
+// WeChat compiles the main package. Only npm and independent skill entries need standalone JS.
+const client = 'dist/miniprogram';
+async function bundleClient(input: string, file: string, vendor = false) {
+  await Rolldown.build({
+    input,
+    platform: 'browser',
+    transform: { target: 'es2018', define: { LITTLE_DAYS_BUILD_API_BASE: apiBaseLiteral } },
+    output: {
       file,
+      format: 'cjs',
+      exports: vendor ? 'named' : 'auto',
+      minify: vendor,
+      codeSplitting: false,
+    },
+  });
+}
+
+function stageTypeScript(input: string, output: string) {
+  let code = readFileSync(input, 'utf8');
+  // shared moves from a sibling of miniprogram to a child of the package root.
+  if (input.startsWith(join('src', 'miniprogram') + sep)) {
+    code = code.replace(
+      /(from |import )(['"])((?:\.\.\/)*)\.\.\/shared\//g,
+      (_, prefix: string, quote: string, parents: string) =>
+        prefix + quote + (parents || './') + 'shared/',
     );
+  }
+  if (input === join('src', 'miniprogram', 'config.ts')) {
+    code = code
+      .replace('declare const LITTLE_DAYS_BUILD_API_BASE: string;', '')
+      .replaceAll('LITTLE_DAYS_BUILD_API_BASE', () => apiBaseLiteral);
+  }
+  writeFileSync(output, code);
+}
+
+if (!gitBuild) {
+  await bundleClient(
+    'node_modules/zod/index.js',
+    join(client, 'miniprogram_npm/zod/index.js'),
+    true,
+  );
+}
+
+for (const directory of ['miniprogram', 'shared', 'cloud-functions/api', 'db/migrations']) {
+  const root = join('src', directory);
+  const main = directory === 'miniprogram';
+  if (gitBuild && (main || directory === 'shared')) continue;
+  for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
     if (file.endsWith('.test.ts') || file.endsWith('.d.ts') || file === 'tsconfig.json') continue;
-    if (file.endsWith('.ts') && directory !== 'db/migrations') {
-      await Rolldown.build({
-        input,
-        platform: client ? 'browser' : 'node',
-        transform: { target: client ? 'es2018' : 'node20' },
-        output: {
-          file: output.replace(/\.ts$/, '.js'),
-          format: client ? 'cjs' : 'es',
-          codeSplitting: false,
-        },
-      });
+    const input = join(root, file);
+    if (directory === 'db/migrations') {
+      if (file.endsWith('.sql')) copyFileSync(input, join(makers, root, file));
+      continue;
+    }
+    if (directory === 'cloud-functions/api') {
+      if (file.endsWith('.ts'))
+        await Rolldown.build({
+          input,
+          platform: 'node',
+          transform: { target: 'node20' },
+          output: {
+            file: join(makers, directory, file.replace(/\.ts$/, '.js')),
+            format: 'es',
+            codeSplitting: false,
+          },
+        });
+      continue;
+    }
+    const output = join(client, main ? '' : 'shared', file);
+    if (file.endsWith('.ts')) {
+      if (main && file.startsWith('skills' + sep)) {
+        if (file.endsWith(sep + 'index.ts'))
+          await bundleClient(input, output.replace(/\.ts$/, '.js'));
+        continue;
+      }
+      mkdirSync(dirname(output), { recursive: true });
+      stageTypeScript(input, output);
     } else if (
-      client
-        ? clientAssets.has(extname(file)) || file.endsWith('SKILL.md') || file.endsWith('AGENTS.md')
-        : directory === 'db/migrations' && file.endsWith('.sql')
+      main &&
+      (clientAssets.has(extname(file)) || file.endsWith('SKILL.md') || file.endsWith('AGENTS.md'))
     ) {
       mkdirSync(dirname(output), { recursive: true });
-      if (client && file.endsWith('.wxss')) {
-        writeFileSync(output, bundleWxss(input));
-      } else {
-        copyFileSync(input, output);
-      }
+      if (file.endsWith('.wxss')) writeFileSync(output, bundleWxss(input));
+      else copyFileSync(input, output);
     }
   }
 }
@@ -102,15 +151,5 @@ if (gitBuild) {
   writeFileSync(marker, '');
   mkdirSync(join(makers, 'public'), { recursive: true });
   writeFileSync(join(makers, 'public/robots.txt'), 'User-agent: *\nDisallow: /\n');
-} else {
-  for (const file of readdirSync('dist/miniprogram', { recursive: true, encoding: 'utf8' })) {
-    if (!file.endsWith('.js')) continue;
-    const path = join('dist/miniprogram', file);
-    const code = readFileSync(path, 'utf8');
-    const replaced = code.replaceAll('LITTLE_DAYS_BUILD_API_BASE', () => apiBaseLiteral);
-    if (replaced !== code) {
-      writeFileSync(path, replaced);
-    }
-  }
 }
 copyFileSync('edgeone.json', join(makers, 'edgeone.json'));

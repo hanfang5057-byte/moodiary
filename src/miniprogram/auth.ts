@@ -2,7 +2,7 @@ import './zod-config.js';
 import type { SessionRequest, SessionResponse } from '../shared/contracts/identity.js';
 import { isRetryableError, type ErrorCode } from '../shared/errors.js';
 import { err } from '../shared/result.js';
-import type { ApiFailure, ApiResult } from './api-client.js';
+import { readerState, type ApiFailure, type ApiResult } from './api-state.js';
 
 export interface SessionApi {
   createSession(input: SessionRequest): Promise<ApiResult<SessionResponse>>;
@@ -29,7 +29,7 @@ export function readLoginCode(): Promise<string> {
   });
 }
 
-export async function openSession(api: SessionApi): Promise<ApiResult<SessionResponse>> {
+async function exchange(api: SessionApi): Promise<ApiResult<SessionResponse>> {
   let code: string;
   try {
     code = await readLoginCode();
@@ -37,4 +37,23 @@ export async function openSession(api: SessionApi): Promise<ApiResult<SessionRes
     return err(authFailure('WECHAT_LOGIN_FAILED'));
   }
   return api.createSession({ code });
+}
+
+export function openSession(api: SessionApi, reader = false): Promise<ApiResult<SessionResponse>> {
+  if (!reader) return exchange(api);
+  const { cached, generation } = readerState;
+  if (cached && Date.parse(cached.expiresAt) > Date.now() + 30_000) {
+    return Promise.resolve({ ok: true, value: cached });
+  }
+  if (readerState.pending) return readerState.pending;
+  readerState.pending = exchange(api)
+    .then((result) => {
+      if (generation !== readerState.generation) return err(authFailure('SESSION_EXPIRED'));
+      if (result.ok) readerState.cached = result.value;
+      return result;
+    })
+    .finally(() => {
+      if (generation === readerState.generation) delete readerState.pending;
+    });
+  return readerState.pending;
 }

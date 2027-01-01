@@ -266,7 +266,7 @@ it('continues a day window from a signed cursor and preserves the encoded snapsh
         },
       }),
     }),
-    { accountKey },
+    { accountKey, committedSeq: 9 },
     { day: '2026-12-26', cursor: 'c', anchorId: 'e_ignored', limit: 1 },
   );
   expect(result).toStrictEqual(
@@ -425,6 +425,36 @@ it('searches with a snapshot, default pagination and a next cursor', async () =>
   ]);
 });
 
+it('uses the authenticated read session snapshot for a fresh search', async () => {
+  let received: Parameters<ReadingStore['search']>[0] | undefined;
+  let currentVersionCalls = 0;
+  const result = await searchEntries(
+    baseDeps({
+      store: baseStore({
+        currentVersion: () => {
+          currentVersionCalls += 1;
+          return resolved(ok(9));
+        },
+        search: (input) => {
+          received = input;
+          return resolved(ok({ items: [], hasMore: false }));
+        },
+      }),
+    }),
+    { accountKey, committedSeq: 6 },
+    { query: '面' },
+  );
+  expect(result).toStrictEqual(ok({ items: [], next: null }));
+  expect(received).toStrictEqual({
+    accountKey,
+    query: '面',
+    snapshotSeq: 6,
+    limit: 20,
+    cursor: null,
+  });
+  expect(currentVersionCalls).toBe(0);
+});
+
 it('returns no next cursor when a page is complete or empty', async () => {
   const searches: Array<ReadingStore['search']> = [
     () => resolved(ok({ items: [], hasMore: true })),
@@ -512,7 +542,7 @@ it('continues a search from a signed cursor without requesting a new snapshot', 
         },
       }),
     }),
-    { accountKey },
+    { accountKey, committedSeq: 9 },
     { query: '面', cursor: 'c', limit: 5 },
   );
   expect(result).toStrictEqual(ok({ items: [], next: null }));

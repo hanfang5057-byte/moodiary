@@ -126,6 +126,10 @@ export function createP1Runtime(
     sessions: identityStore,
     clock: systemClock,
   };
+  const readAuth: AuthDeps = {
+    ...authDeps,
+    sessions: createIdentityStore(dataApi, 'p1_read_session'),
+  };
   const journalDeps: JournalDeps = {
     store: createJournalStore(dataApi),
     digest: sha256Digest,
@@ -155,13 +159,13 @@ export function createP1Runtime(
     readMonth: (authorization, input) =>
       withSession(authDeps, authorization, (principal) => readMonth(readingDeps, principal, input)),
     readDay: (authorization, input) =>
-      withSession(authDeps, authorization, (principal) => readDay(readingDeps, principal, input)),
+      withSession(readAuth, authorization, (principal) => readDay(readingDeps, principal, input)),
     readDayChanges: (authorization, input) =>
       withSession(authDeps, authorization, (principal) =>
         readDayChanges(readingDeps, principal, input),
       ),
     searchEntries: (authorization, input) =>
-      withSession(authDeps, authorization, (principal) =>
+      withSession(readAuth, authorization, (principal) =>
         searchEntries(readingDeps, principal, input),
       ),
     uploadMedia: (authorization, uploadKey, operationKey, input) =>

@@ -25,7 +25,7 @@ async function scalar(sql: string) {
   return value;
 }
 const storage = new Map<string, unknown>();
-const source = readFileSync('dist/miniprogram/skills/journal/apis/appendEntry.js', 'utf8').replace(
+const source = readFileSync('dist/miniprogram/skills/journal/index.js', 'utf8').replace(
   'resolveServiceApiBase("")',
   'resolveServiceApiBase("https://test.invalid")',
 );
@@ -87,8 +87,15 @@ function restart() {
     ) => Promise<{ structuredContent: Receipt }>;
   } = {};
   runInNewContext(source, {
-    exports: client,
     wx: {
+      modelContext: {
+        createSkill: () => ({
+          registerAPI(name: string, handler: NonNullable<typeof client.appendEntry>) {
+            assert.equal(name, 'append_entry');
+            client.appendEntry = handler;
+          },
+        }),
+      },
       login: (options: { success: (result: { code: string }) => void }) =>
         options.success({ code: 'test' }),
       request,
@@ -130,6 +137,7 @@ try {
   );
   const b = await scalar(login('b'));
   assert.notEqual(a, b);
+  assert.equal(await scalar("select p1_read_session('a')->>'committedSeq' as id"), '0');
   for (const sql of scripts) await db.exec(sql);
   assert.equal(await scalar("select p1_session_lookup('a')->>'accountKey' as id"), a);
   assert.equal(await scalar("select (p1_session_lookup('legacy') is null)::text as id"), 'true');
@@ -143,6 +151,10 @@ try {
     await db.exec('set role ' + role);
     for (const sql of [
       "select p1_session_lookup('a')",
+      "select p1_read_session('a')",
+      `select p1_account_summary('${a}')`,
+      `select p1_month_days('${a}','2026-12-01')`,
+      `select p1_helper_account_summary_stats('${a}')`,
       'select * from entries',
       append(a, 'x'),
       login('anonymous'),
@@ -156,6 +168,17 @@ try {
     await db.exec('reset role');
   }
   await db.exec('set role service_role');
+  await assert.rejects(
+    db.query(`select p1_helper_account_summary_stats('${a}')`),
+    /permission denied/,
+  );
+  assert.equal(await scalar(`select p1_account_summary('${a}')->>'dayCount' as id`), '0');
+  assert.equal(
+    await scalar(
+      "select (p1_account_summary('00000000-0000-4000-8000-000000000000') is null)::text as id",
+    ),
+    'true',
+  );
   let submit = restart();
   loseResponse = true;
   const first = (await submit()).retryKey;
@@ -197,6 +220,17 @@ try {
   assert.ok(one.entryId && two.entryId);
   assert.equal(new Set([one.entryId, two.entryId, receipt]).size, 3);
   await counts(3);
+  assert.equal(
+    await scalar(
+      `select (p1_month_days('${a}','2026-12-01') = '[{"day":"2026-12-28","count":3}]'::jsonb)::text as id`,
+    ),
+    'true',
+  );
+  assert.equal(await scalar(`select p1_month_days('${a}','2027-01-01')::text as id`), '[]');
+  assert.equal(await scalar("select p1_read_session('a')->>'committedSeq' as id"), '3');
+  assert.equal(await scalar("select (p1_read_session('missing') is null)::text as id"), 'true');
+  assert.equal(await scalar(`select p1_account_summary('${a}')->>'dayCount' as id`), '1');
+  assert.equal(await scalar(`select p1_account_summary('${a}')->>'latestDay' as id`), payload.day);
   loseResponse = true;
   const pending = (await submit()).retryKey;
   assert.ok(pending);

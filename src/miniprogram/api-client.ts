@@ -1,3 +1,9 @@
+import {
+  readAccountOnce,
+  rejectReaderToken,
+  type ApiFailure,
+  type ApiResult,
+} from './api-state.js';
 import './zod-config.js';
 import type { z } from 'zod';
 import type { AppendEntryRequest, AppendEntryResponse } from '../shared/contracts/journal.js';
@@ -27,16 +33,10 @@ import {
   searchResponseSchema,
 } from '../shared/contracts/reading.js';
 import { errorResponseSchema, isRetryableError, type ErrorCode } from '../shared/errors.js';
-import { err, ok, type Result } from '../shared/result.js';
+import { err, ok } from '../shared/result.js';
 import { normalizeHttpsBase } from '../shared/url.js';
 
-export interface ApiFailure {
-  readonly code: ErrorCode;
-  readonly retryable: boolean;
-  readonly requestId: string | null;
-}
-
-export type ApiResult<T> = Result<T, ApiFailure> & { readonly requestId?: string };
+export type { ApiFailure, ApiResult } from './api-state.js';
 
 export interface ApiRequestOptions {
   readonly baseUrl: string;
@@ -160,6 +160,7 @@ export function requestApi<T>(
           resolve(err(unavailable(null)));
           return;
         }
+        if (failure.data.error.code === 'SESSION_EXPIRED') rejectReaderToken(options.token);
         resolve(
           err({
             code: failure.data.error.code,
@@ -219,7 +220,10 @@ export function createApiClient(options: { readonly baseUrl: string }): ApiClien
       token = next === '' ? null : next;
     },
     createSession: (input) => request(sessionResponseSchema, 'POST', '/api/v1/session', input),
-    readAccount: () => request(accountResponseSchema, 'GET', '/api/v1/account'),
+    readAccount: () =>
+      readAccountOnce(baseUrl, token, () =>
+        request(accountResponseSchema, 'GET', '/api/v1/account'),
+      ),
     appendEntry: (input, operationKey) =>
       request(appendEntryResponseSchema, 'POST', '/api/v1/entries/append', input, operationKey),
     readMonth: (input) => request(monthResponseSchema, 'POST', '/api/v1/days/month', input),
@@ -228,9 +232,10 @@ export function createApiClient(options: { readonly baseUrl: string }): ApiClien
       request(dayChangesResponseSchema, 'POST', '/api/v1/days/changes', input),
     searchEntries: (input) => request(searchResponseSchema, 'POST', '/api/v1/search', input),
     uploadMedia(input) {
+      const requestToken = token;
       return new Promise((resolve) => {
         const header: Record<string, string> = { 'Idempotency-Key': input.uploadKey };
-        if (token !== null) header.Authorization = `Bearer ${token}`;
+        if (requestToken !== null) header.Authorization = `Bearer ${requestToken}`;
         try {
           wx.uploadFile({
             url: `${baseUrl}/api/v1/media/upload`,
@@ -255,6 +260,9 @@ export function createApiClient(options: { readonly baseUrl: string }): ApiClien
                 resolve(err(unavailable(null)));
                 return;
               }
+              if (failure.data.error.code === 'SESSION_EXPIRED') {
+                rejectReaderToken(requestToken);
+              }
               resolve(
                 err({
                   code: failure.data.error.code,
@@ -273,9 +281,10 @@ export function createApiClient(options: { readonly baseUrl: string }): ApiClien
       });
     },
     downloadMedia(id, variant) {
+      const requestToken = token;
       return new Promise((resolve) => {
         const header: Record<string, string> = {};
-        if (token !== null) header.Authorization = `Bearer ${token}`;
+        if (requestToken !== null) header.Authorization = `Bearer ${requestToken}`;
         let headers: Readonly<Record<string, string>> | null = null;
         const task = wx.downloadFile({
           url: `${baseUrl}/api/v1/media/file?id=${encodeURIComponent(id)}&variant=${variant}`,
@@ -283,7 +292,9 @@ export function createApiClient(options: { readonly baseUrl: string }): ApiClien
           success(result) {
             if (result.statusCode !== 200) {
               discardDownloadedTemp(result.tempFilePath);
-              resolve(err(failureFromDownloadStatus(result.statusCode, headers)));
+              const failure = failureFromDownloadStatus(result.statusCode, headers);
+              if (failure.code === 'SESSION_EXPIRED') rejectReaderToken(requestToken);
+              resolve(err(failure));
               return;
             }
             const contentType = headerValue(headers, 'content-type');

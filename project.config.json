@@ -2,6 +2,11 @@
   "miniprogramRoot": "dist/miniprogram/",
   "compileType": "miniprogram",
   "projectname": "say-a-line",
-  "setting": { "urlCheck": true },
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "enhance": true,
+    "useCompilerPlugins": ["typescript"]
+  },
   "appid": "wx08079d7701455697"
 }

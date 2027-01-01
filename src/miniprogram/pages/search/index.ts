@@ -18,6 +18,7 @@ function row(item: Entry, query: string) {
     url: '/pages/detail/index?day=' + item.day + '&anchor=' + encodeURIComponent(item.entryId),
   };
 }
+const pendingSubmit = new WeakSet();
 const stateOf = readerPageState();
 export const page = registerPage({
   data: {
@@ -56,8 +57,10 @@ export const page = registerPage({
       this.setData({ busy: false, ...(sameAccount ? {} : { error: '' }) });
     }
     state.connection = connection;
+    if (pendingSubmit.delete(this)) await this.submit();
   },
   dropSession(message: string) {
+    pendingSubmit.delete(this);
     const state = stateOf(this);
     state.sessionEpoch++;
     state.taskEpoch++;
@@ -66,6 +69,7 @@ export const page = registerPage({
     this.setData({ input: '', query: '', busy: false, error: message, rows: [], next: '' });
   },
   reset(input: string) {
+    pendingSubmit.delete(this);
     const state = stateOf(this);
     state.taskEpoch++;
     this.setData({ input, query: '', busy: false, error: '', rows: [], next: '' });
@@ -83,7 +87,10 @@ export const page = registerPage({
       this.reset(this.data.input);
       return;
     }
-    if (state.connection === null) return;
+    if (state.connection === null) {
+      pendingSubmit.add(this);
+      return;
+    }
     this.reset(query.data);
     this.setData({ query: query.data });
     return this.onRetry();

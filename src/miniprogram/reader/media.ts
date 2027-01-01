@@ -314,6 +314,18 @@ export class MediaController {
     this.suspendAudio();
   }
 
+  renewSession(api: MediaApi): void {
+    this.api = api;
+    this.apiGeneration += 1;
+    this.pending.clear();
+    for (const [mediaId, state] of this.states) {
+      if (state.phase === 'loading' || state.phase === 'error') {
+        this.update(mediaId, { phase: 'idle', error: '' });
+      }
+    }
+    this.suspendAudio();
+  }
+
   setChangeListener(listener: MediaChangeListener | undefined): void {
     this.onChange = listener;
   }

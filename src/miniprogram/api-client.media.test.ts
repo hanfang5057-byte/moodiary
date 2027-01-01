@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import type { Media } from '../shared/contracts/media.js';
 import { createApiClient } from './api-client.js';
+import { clearReaderSession, readerState } from './api-state.js';
+import { openSession } from './auth.js';
 
 interface UploadOptions {
   url: string;
@@ -29,6 +31,9 @@ let unlinked: string[] = [];
 let unlinkThrows = false;
 
 vi.stubGlobal('wx', {
+  login(options: { success(result: { code: string }): void }) {
+    options.success({ code: 'login-code' });
+  },
   request() {
     throw new Error('unexpected request');
   },
@@ -57,6 +62,7 @@ vi.stubGlobal('wx', {
 });
 
 afterEach(() => {
+  clearReaderSession();
   upload = null;
   download = null;
   headerCallback = null;
@@ -305,4 +311,64 @@ it('discards rejected or invalid downloaded temporary files', async () => {
   download.success({ statusCode: 404, tempFilePath: '', errMsg: 'ok' });
   expect(await emptyPath).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
   expect(unlinked).toStrictEqual([]);
+});
+
+it('rejects only the matching cached reader session when media requests expire it', async () => {
+  const session = {
+    token: 'reader-token',
+    expiresAt: '2999-01-01T00:00:00.000Z',
+    accountKey: 'acc-a',
+    zone: 'Asia/Shanghai',
+    today: '2026-12-28',
+  };
+  const seed = () =>
+    openSession(
+      {
+        createSession: () => Promise.resolve({ ok: true, value: session }),
+      },
+      true,
+    );
+  await seed();
+  expect(readerState.cached?.token).toBe('reader-token');
+  const client = createApiClient({ baseUrl: 'https://example.test' });
+  client.setToken('reader-token');
+  const uploadPending = client.uploadMedia({
+    filePath: '/tmp/a.png',
+    operationId: 'op',
+    uploadKey: 'up',
+    name: 'a.png',
+  });
+  if (upload === null) throw new Error('upload was not started');
+  uploadReply(
+    upload,
+    401,
+    JSON.stringify({
+      error: { code: 'SESSION_EXPIRED', retryable: false },
+      requestId: 'req_1',
+    }),
+  );
+  expect(await uploadPending).toStrictEqual({
+    ok: false,
+    error: { code: 'SESSION_EXPIRED', retryable: false, requestId: 'req_1' },
+  });
+  expect(readerState.cached).toBeUndefined();
+
+  await seed();
+  const downloadPending = client.downloadMedia('id', 'original');
+  if (download === null) throw new Error('download was not started');
+  download.success({ statusCode: 401, tempFilePath: '/tmp/expired', errMsg: 'ok' });
+  expect(await downloadPending).toStrictEqual({
+    ok: false,
+    error: { code: 'SESSION_EXPIRED', retryable: false, requestId: null },
+  });
+  expect(unlinked).toStrictEqual(['/tmp/expired']);
+  expect(readerState.cached).toBeUndefined();
+
+  await seed();
+  client.setToken('other-token');
+  const otherPending = client.downloadMedia('id', 'original');
+  if (download === null) throw new Error('download was not started');
+  download.success({ statusCode: 401, tempFilePath: '/tmp/other', errMsg: 'ok' });
+  await otherPending;
+  expect(readerState.cached?.token).toBe('reader-token');
 });

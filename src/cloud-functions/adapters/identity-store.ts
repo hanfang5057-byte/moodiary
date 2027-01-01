@@ -16,6 +16,7 @@ const accountSessionSchema = z.strictObject({
 const storedSessionSchema = z.strictObject({
   accountKey: z.string().min(1),
   zone: z.string().min(1),
+  committedSeq: z.number().int().nonnegative().optional(),
   expiresAtMs: z.number().int().nonnegative(),
 });
 
@@ -27,7 +28,10 @@ const accountSummarySchema = z.strictObject({
   latestDay: z.string().nullable(),
 });
 
-export function createIdentityStore(api: DataApi): IdentityStore {
+export function createIdentityStore(
+  api: DataApi,
+  lookupRpc: 'p1_session_lookup' | 'p1_read_session' = 'p1_session_lookup',
+): IdentityStore {
   return {
     async create(input) {
       const result = await api.rpc('p1_session_create', {
@@ -45,7 +49,7 @@ export function createIdentityStore(api: DataApi): IdentityStore {
       return ok(value);
     },
     async lookup(tokenHash) {
-      const result = await api.rpc('p1_session_lookup', { p_token_hash: tokenHash });
+      const result = await api.rpc(lookupRpc, { p_token_hash: tokenHash });
       const decoded = decodeRpc(result, storedSessionSchema.nullable());
       if (!decoded.ok) {
         return err(decoded.error);

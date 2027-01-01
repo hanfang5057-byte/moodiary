@@ -1,3 +1,4 @@
+import { clearReaderSession } from './api-state.js';
 import { afterAll, expect, it, vi } from 'vite-plus/test';
 import './app.js';
 import './pages/index/index.js';
@@ -14,5 +15,5 @@ afterAll(() => {
 });
 it('registers the application, reader sample and diagnostics pages', () => {
   expect(registrations.map(([kind]) => kind)).toStrictEqual(['app', 'page', 'page']);
-  expect(registrations[0]).toStrictEqual(['app', {}]);
+  expect(registrations[0]).toStrictEqual(['app', { onHide: clearReaderSession }]);
 });

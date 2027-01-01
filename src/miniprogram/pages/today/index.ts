@@ -1,7 +1,9 @@
-import { dateLabel } from '../../reader/date.js';
+import { beijingDay, dateLabel } from '../../reader/date.js';
 import { SERVICE_API_BASE } from '../../config.js';
+import { readerGeneration } from '../../api-state.js';
 import { openSession } from '../../auth.js';
 import { createApiClient } from '../../api-client.js';
+import type { SessionResponse } from '../../../shared/contracts/identity.js';
 import { readPageShellLayout } from '../../layout.js';
 import { buildReaderTextStyle, FONT_PRESETS } from '../../theme.js';
 import { measureReader, scrollTopForTarget } from '../../reader/measure.js';
@@ -55,6 +57,7 @@ interface TodayPageInstance {
   setData(patch: Record<string, unknown>, callback?: () => void): void;
 }
 
+let generation = 0;
 let controller: TodayController | null = null;
 let initialized = false;
 let visible = false;
@@ -65,6 +68,7 @@ let scrolledPastHeader = false;
 let lastScrollNonce = 0;
 let pendingTarget: ScrollTarget | null = null;
 let correctingScroll = false;
+let readingEpoch = 0;
 let currentScrollTop = 0;
 let pageEpoch = 0;
 let activePage: TodayPageInstance | null = null;
@@ -106,6 +110,13 @@ function beginControllerRequest(): ControllerRequest | null {
 
 function isCurrentRequest(request: ControllerRequest): boolean {
   return controller === request.controller && pageEpoch === request.epoch;
+}
+
+function prepareReadingWindow(): void {
+  readingEpoch += 1;
+  lastScrollNonce = 0;
+  pendingTarget = null;
+  correctingScroll = false;
 }
 
 function stopPolling(): void {
@@ -159,6 +170,7 @@ async function applyView(page: TodayPageInstance, state: TodayState): Promise<vo
 
 async function scrollToTarget(page: TodayPageInstance, target: ScrollTarget): Promise<void> {
   const epoch = pageEpoch;
+  const windowEpoch = readingEpoch;
   pendingTarget = target;
   await new Promise<void>((resolve) => {
     page.setData({ scrollIntoView: '' }, () => {
@@ -168,21 +180,30 @@ async function scrollToTarget(page: TodayPageInstance, target: ScrollTarget): Pr
     });
   });
   await nextTick();
-  if (epoch !== pageEpoch) {
+  if (epoch !== pageEpoch || windowEpoch !== readingEpoch) {
     return;
   }
-  await correctScroll(page, epoch);
+  await correctScroll(page, epoch, windowEpoch);
 }
 
-async function correctScroll(page: TodayPageInstance, epoch = pageEpoch): Promise<void> {
-  if (epoch !== pageEpoch || pendingTarget === null || correctingScroll) {
+async function correctScroll(
+  page: TodayPageInstance,
+  epoch = pageEpoch,
+  windowEpoch = readingEpoch,
+): Promise<void> {
+  if (
+    epoch !== pageEpoch ||
+    windowEpoch !== readingEpoch ||
+    pendingTarget === null ||
+    correctingScroll
+  ) {
     return;
   }
   const target = pendingTarget;
   correctingScroll = true;
   try {
     const measurement = await measureReader();
-    if (epoch !== pageEpoch) {
+    if (epoch !== pageEpoch || windowEpoch !== readingEpoch) {
       return;
     }
     const nextScrollTop = scrollTopForTarget(measurement, target);
@@ -192,16 +213,20 @@ async function correctScroll(page: TodayPageInstance, epoch = pageEpoch): Promis
       page.setData({ scrollTop: nextScrollTop });
     }
   } catch {
-    pendingTarget = null;
+    if (epoch === pageEpoch && windowEpoch === readingEpoch) {
+      pendingTarget = null;
+    }
   } finally {
-    correctingScroll = false;
+    if (windowEpoch === readingEpoch) {
+      correctingScroll = false;
+    }
   }
 }
 
 async function bootstrap(page: TodayPageInstance): Promise<void> {
   const epoch = ++pageEpoch;
   stopPolling();
-  pendingTarget = null;
+  prepareReadingWindow();
   mediaObserver?.disconnect();
   mediaObserver = null;
   mediaController.setApi(null);
@@ -214,7 +239,8 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
   const api = createApiClient({
     baseUrl: SERVICE_API_BASE,
   });
-  const opened = await openSession(api);
+  generation = readerGeneration();
+  const opened = await openSession(api, true);
   if (epoch !== pageEpoch) {
     return;
   }
@@ -230,7 +256,7 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
     positions: wxPositionStore,
   });
   controller = source;
-  const state = await source.start(session);
+  const state = await source.start(session, beijingDay());
   if (epoch !== pageEpoch) {
     source.forgetSession();
     return;
@@ -240,16 +266,79 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
   startPolling(page);
 }
 
-async function applyRequestResult(
+async function applyRequestResult(page: TodayPageInstance, state: TodayState): Promise<boolean> {
+  await applyView(page, state);
+  return true;
+}
+
+async function restartWithSession(
+  page: TodayPageInstance,
+  source: TodayController,
+  epoch: number,
+  session: SessionResponse,
+): Promise<void> {
+  source.syncSession(session);
+  prepareReadingWindow();
+  mediaController.setApi(source.mediaApi());
+  const loading = source.start(session, beijingDay());
+  await applyView(page, source.getState());
+  const state = await loading;
+  if (epoch !== pageEpoch) return;
+  await applyRequestResult(page, state);
+}
+
+async function syncReaderSession(
+  page: TodayPageInstance,
+  source: TodayController,
+  epoch: number,
+): Promise<boolean> {
+  const opened = await source.refreshReaderSession();
+  if (epoch !== pageEpoch) return false;
+  if (!opened.ok) {
+    const failed = source.failSession(failureMessage(opened.error));
+    await applyRequestResult(page, failed);
+    return false;
+  }
+  const session = opened.value;
+  const action = source.syncSession(session);
+  const current = source.getState();
+  if (action === 'renewed') mediaController.renewSession(source.mediaApi());
+  if (action === 'account') {
+    currentDay = '';
+    scrolledPastHeader = false;
+    lastScrollNonce = 0;
+    mediaObserver?.disconnect();
+    mediaObserver = null;
+    mediaController.reset();
+  }
+  if (
+    action === 'account' ||
+    current.authExpired ||
+    (action === 'renewed' && current.phase === 'loading')
+  ) {
+    await restartWithSession(page, source, epoch, session);
+    return false;
+  }
+  if (action === 'renewed') {
+    await applyRequestResult(page, current);
+    return epoch === pageEpoch;
+  }
+  return true;
+}
+
+async function applyControllerResult(
   page: TodayPageInstance,
   request: ControllerRequest,
   state: TodayState,
 ): Promise<boolean> {
-  if (!isCurrentRequest(request)) {
-    return false;
-  }
-  await applyView(page, state);
-  return true;
+  if (!isCurrentRequest(request)) return false;
+  if (!state.authExpired) return applyRequestResult(page, state);
+  await syncReaderSession(page, request.controller, request.epoch);
+  return false;
+}
+
+function restartPolling(page: TodayPageInstance, epoch: number): void {
+  if (epoch === pageEpoch) startPolling(page);
 }
 
 function startPolling(page: TodayPageInstance): void {
@@ -264,10 +353,12 @@ function startPolling(page: TodayPageInstance): void {
     }
     const epoch = pageEpoch;
     polling = true;
-    source
-      .onForeground()
+    const stateBefore = source.getState();
+    const check = source.onForeground(beijingDay());
+    check
       .then(async (state) => {
-        await applyRequestResult(page, { controller: source, epoch }, state);
+        if (state === stateBefore) return;
+        await applyControllerResult(page, { controller: source, epoch }, state);
       })
       .catch(() => undefined)
       .finally(() => {
@@ -306,11 +397,9 @@ function resetPageState(): void {
   polling = false;
   currentDay = '';
   scrolledPastHeader = false;
-  lastScrollNonce = 0;
-  pendingTarget = null;
-  correctingScroll = false;
   currentScrollTop = 0;
   pageEpoch += 1;
+  prepareReadingWindow();
   stopPolling();
 }
 
@@ -343,7 +432,7 @@ Page({
     const scrollHeight = Math.max(MIN_READER_HEIGHT, layout.contentHeight);
     this.setData({
       // The session supplies the authoritative date. Show Beijing time while it opens.
-      label: dateLabel(new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)),
+      label: dateLabel(beijingDay()),
       scrollHeight,
       readerHeight: scrollHeight - NOTEBOOK_VERTICAL_INSET,
     });
@@ -351,14 +440,24 @@ Page({
   },
   async onShow() {
     visible = true;
-    if (!initialized) {
+    if (generation !== readerGeneration()) {
+      controller?.forgetSession();
+      lastScrollNonce = 0;
+      controller = null;
+      await bootstrap(this);
       return;
     }
+    if (!initialized) return;
     const epoch = pageEpoch;
     const request = beginControllerRequest();
     if (request !== null) {
-      const state = await request.controller.onForeground();
-      await applyRequestResult(this, request, state);
+      if (!(await syncReaderSession(this, request.controller, epoch))) {
+        restartPolling(this, epoch);
+        return;
+      }
+      const previous = request.controller.getState();
+      const state = await request.controller.onForeground(beijingDay());
+      if (state !== previous) await applyControllerResult(this, request, state);
     }
     if (epoch === pageEpoch) {
       startPolling(this);
@@ -403,8 +502,12 @@ Page({
     }
     const epoch = pageEpoch;
     const request: ControllerRequest = { controller, epoch };
+    if (!(await syncReaderSession(this, request.controller, epoch))) {
+      restartPolling(this, epoch);
+      return;
+    }
     const state = await request.controller.retry();
-    await applyRequestResult(this, request, state);
+    await applyControllerResult(this, request, state);
     if (epoch === pageEpoch) {
       startPolling(this);
     }
@@ -426,7 +529,7 @@ Page({
       return;
     }
     const state = await request.controller.loadNewer();
-    await applyRequestResult(this, request, state);
+    await applyControllerResult(this, request, state);
   },
   async onScrollToUpper() {
     const request = beginControllerRequest();
@@ -436,7 +539,7 @@ Page({
     const before = request.controller.getState();
     const anchor = await capturePosition();
     const state = await request.controller.loadOlder();
-    const applied = await applyRequestResult(this, request, state);
+    const applied = await applyControllerResult(this, request, state);
     if (applied && anchor !== null && state.entries.length > before.entries.length) {
       await scrollToTarget(this, anchor);
     }
@@ -447,7 +550,7 @@ Page({
       return;
     }
     const state = await request.controller.refreshNew();
-    await applyRequestResult(this, request, state);
+    await applyControllerResult(this, request, state);
   },
   async onMediaOpen(event: {
     readonly currentTarget: {

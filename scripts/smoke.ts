@@ -2,13 +2,21 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { basename, join } from 'node:path';
+import { Rolldown } from 'vite-plus/pack';
 import { z } from 'zod';
 
 function json(path: string): unknown {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 const { miniprogramRoot: root } = z
-  .object({ miniprogramRoot: z.literal('dist/miniprogram/') })
+  .object({
+    miniprogramRoot: z.literal('dist/miniprogram/'),
+    setting: z.object({
+      es6: z.literal(true),
+      enhance: z.literal(true),
+      useCompilerPlugins: z.tuple([z.literal('typescript')]),
+    }),
+  })
   .parse(json('project.config.json'));
 const appConfig = z
   .object({
@@ -68,11 +76,32 @@ assert.deepEqual(
   appConfig.agent.skills.map((skill) => skill.path),
   ['skills/journal'],
 );
-function checkRegistration(name: string, globalName: string): void {
+// Execute the staged TS graph without emitting JS into the mini program.
+async function stagedEntry(name: string) {
+  const input = join(root, name + '.ts');
+  assert.ok(existsSync(input), input);
+  assert.ok(!existsSync(join(root, name + '.js')), name);
+  const vendor = join(process.cwd(), root, 'miniprogram_npm/zod/index.js');
+  assert.ok(existsSync(vendor));
+  const build = await Rolldown.build({
+    input,
+    write: false,
+    platform: 'browser',
+    resolve: { alias: { zod: vendor } },
+    output: { format: 'cjs', codeSplitting: false },
+  });
+  const chunk = build.output[0];
+  assert.ok(chunk && chunk.type === 'chunk');
+  for (const path of chunk.moduleIds) {
+    if (path.startsWith('/')) assert.ok(path.startsWith(join(process.cwd(), root)), path);
+  }
+  return chunk.code;
+}
+async function checkRegistration(name: string, globalName: string): Promise<void> {
   let calls = 0;
   let dynamicCodeAttempts = 0;
   runInNewContext(
-    readFileSync(join(root, name + '.js'), 'utf8'),
+    await stagedEntry(name),
     {
       // WeChat may accept construction but return a non-callable object.
       Function: function DisabledFunction() {
@@ -90,9 +119,9 @@ function checkRegistration(name: string, globalName: string): void {
   assert.equal(calls, 1, name);
   assert.equal(dynamicCodeAttempts, 0, name + ' must initialize Zod without dynamic code');
 }
-checkRegistration('app', 'App');
+await checkRegistration('app', 'App');
 for (const page of [...pages, 'pages/index/index', 'pages/diag/index']) {
-  checkRegistration(page, 'Page');
+  await checkRegistration(page, 'Page');
   assert.ok(readFileSync(join(root, page + '.wxml'), 'utf8').trim());
   const styles = readFileSync(join(root, page + '.wxss'), 'utf8');
   assert.ok(styles.trim());
@@ -126,7 +155,7 @@ const shellConfig = z
   .object({ component: z.literal(true) })
   .parse(json(join(root, 'components/page-shell/index.json')));
 assert.equal(shellConfig.component, true);
-for (const file of ['index.js', 'index.wxml', 'index.wxss', 'index.json']) {
+for (const file of ['index.ts', 'index.wxml', 'index.wxss', 'index.json']) {
   assert.ok(existsSync(join(root, 'components/page-shell', file)));
 }
 const diagConfig = z
@@ -147,7 +176,7 @@ const todayConfig = z
 assert.equal(todayConfig.usingComponents['page-shell'], '../../components/page-shell/index');
 let componentRegistrations = 0;
 runInNewContext(
-  readFileSync(join(root, 'components/page-shell/index.js'), 'utf8'),
+  await stagedEntry('components/page-shell/index'),
   {
     Component: (options: unknown) => {
       assert.ok(options && typeof options === 'object');
@@ -256,8 +285,11 @@ for (const file of readdirSync('src/db/migrations', { recursive: true, encoding:
     );
 }
 for (const file of readdirSync('dist', { recursive: true, encoding: 'utf8' })) {
-  assert.doesNotMatch(file, /\.test\.|\.ts$|tsconfig\.json$|(^|\/)\.env/);
-  if (file.endsWith('.js')) {
+  if (file.endsWith('.ts')) assert.match(file, /^miniprogram\/(?!skills\/|miniprogram_npm\/)/);
+  if (file.startsWith('miniprogram/') && file.endsWith('.js'))
+    assert.match(file, /^miniprogram\/(?:skills|miniprogram_npm)\//);
+  assert.doesNotMatch(file, /\.test\.|\.d\.ts$|tsconfig\.json$|(^|\/)\.env/);
+  if (file.endsWith('.js') || file.endsWith('.ts')) {
     assert.doesNotMatch(
       readFileSync(join('dist', file), 'utf8'),
       /LITTLE_DAYS_BUILD_(?:API_BASE|E2E_READER_TOKEN|E2E_ACCOUNT_KEY|E2E_PREVIEW_COOKIE)/,

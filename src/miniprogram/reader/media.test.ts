@@ -1080,3 +1080,97 @@ it('restarts canceled image loading after same-account API replacement', async (
   expect(unlinked).not.toContain('/tmp/new-a');
   controller.reset();
 });
+
+it('renews same-account media tasks without polluting ready resources', async () => {
+  const controller = new MediaController();
+  controller.setApi(api);
+  const image = makeImage('a');
+  downloadImpl = () =>
+    Promise.resolve({
+      ok: false,
+      error: { code: 'SESSION_EXPIRED', retryable: false, requestId: null },
+    });
+  controller.ensureVisible([image]);
+  await flush();
+  expect(controller.stateOf('a')).toMatchObject({
+    phase: 'error',
+    error: '会话已过期，请重新进入',
+  });
+
+  const oldTask = deferred<ApiResult<DownloadedMedia>>();
+  downloadImpl = () => oldTask.promise;
+  controller.renewSession(api);
+  expect(controller.stateOf('a')).toMatchObject({ phase: 'idle', error: '' });
+  controller.ensureVisible([image]);
+  await flush();
+  expect(downloadCalls).toHaveLength(2);
+  const newTask = deferred<ApiResult<DownloadedMedia>>();
+  downloadImpl = () => newTask.promise;
+  controller.renewSession(api);
+  controller.ensureVisible([image]);
+  await flush();
+  expect(downloadCalls).toHaveLength(3);
+  oldTask.resolve({
+    ok: false,
+    error: { code: 'SESSION_EXPIRED', retryable: false, requestId: null },
+  });
+  await flush();
+  expect(controller.stateOf('a')).toMatchObject({ phase: 'loading', error: '' });
+  newTask.resolve({
+    ok: true,
+    value: { tempFilePath: '/tmp/new-a', contentType: 'image/jpeg', contentLength: 100 },
+  });
+  await flush();
+  expect(controller.stateOf('a')).toMatchObject({ phase: 'ready', src: '/tmp/new-a' });
+
+  controller.renewSession(api);
+  expect(controller.stateOf('a')).toMatchObject({ phase: 'ready', src: '/tmp/new-a' });
+  expect(unlinked).not.toContain('/tmp/new-a');
+  controller.ensureVisible([image]);
+  await flush();
+  expect(downloadCalls).toHaveLength(3);
+
+  const stale = deferred<ApiResult<DownloadedMedia>>();
+  const imageB = makeImage('b');
+  downloadImpl = () => stale.promise;
+  controller.ensureVisible([imageB]);
+  await flush();
+  const fresh = deferred<ApiResult<DownloadedMedia>>();
+  downloadImpl = () => fresh.promise;
+  controller.renewSession(api);
+  controller.ensureVisible([imageB]);
+  await flush();
+  stale.resolve({
+    ok: true,
+    value: { tempFilePath: '/tmp/stale-b', contentType: 'image/jpeg', contentLength: 100 },
+  });
+  await flush();
+  expect(unlinked).toContain('/tmp/stale-b');
+  fresh.resolve({
+    ok: true,
+    value: { tempFilePath: '/tmp/fresh-b', contentType: 'image/jpeg', contentLength: 100 },
+  });
+  await flush();
+  expect(controller.stateOf('b')).toMatchObject({ phase: 'ready', src: '/tmp/fresh-b' });
+  controller.reset();
+});
+
+it('cancels pending native opens when the media session renews', async () => {
+  const controller = new MediaController();
+  controller.setApi(api);
+  statSize = 2048;
+  const pending = deferred<ApiResult<DownloadedMedia>>();
+  downloadImpl = () => pending.promise;
+  const opening = controller.openFile(makeFile('f', 2048));
+  await flush();
+  controller.renewSession(api);
+  pending.resolve({
+    ok: true,
+    value: { tempFilePath: '/tmp/f', contentType: 'application/pdf', contentLength: 2048 },
+  });
+  await opening;
+  await flush();
+  expect(openedFiles).toStrictEqual([]);
+  expect(unlinked).toContain('/tmp/f');
+  controller.reset();
+});

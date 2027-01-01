@@ -1,3 +1,7 @@
+export function beijingDay() {
+  return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+}
+
 export function dateLabel(day: string) {
   const date = new Date(day + 'T00:00:00Z');
   return {

@@ -1,5 +1,9 @@
 import { expect, it } from 'vite-plus/test';
-import type { AccountResponse, SessionResponse } from '../../shared/contracts/identity.js';
+import type {
+  AccountResponse,
+  SessionRequest,
+  SessionResponse,
+} from '../../shared/contracts/identity.js';
 import type { Entry } from '../../shared/contracts/journal.js';
 import type {
   DayChangesRequest,
@@ -93,6 +97,8 @@ function makeApi() {
     setToken(token) {
       state.token = token;
     },
+    createSession: (_input: SessionRequest) => Promise.resolve(ok(session)),
+    downloadMedia: () => Promise.resolve(fail('UNAVAILABLE')),
     readAccount() {
       state.accountCalls += 1;
       return state.account();
@@ -144,7 +150,7 @@ function create() {
   };
 }
 
-it('loads today from the account and keeps the base state on failure', async () => {
+it('loads today from the session and keeps the base state on failure', async () => {
   const { controller, state } = create();
   expect(await controller.retry()).toMatchObject({
     phase: 'blocked',
@@ -152,6 +158,7 @@ it('loads today from the account and keeps the base state on failure', async () 
   });
 
   const loaded = await controller.start(session);
+  expect(state.accountCalls).toBe(0);
   expect(state.token).toBe('reader-token');
   expect(state.dayRequests).toStrictEqual([{ day: '2026-12-28', limit: TODAY_PAGE_SIZE }]);
   expect(loaded).toMatchObject({
@@ -213,11 +220,13 @@ it('reports account and anchor failures without exposing stale entries', async (
 
   const accountFailure = create();
   accountFailure.state.account = () => Promise.resolve(fail('UNAVAILABLE'));
-  expect(await accountFailure.controller.start(session)).toMatchObject({ phase: 'error' });
+  expect(await accountFailure.controller.start(session, '2026-12-29')).toMatchObject({
+    phase: 'error',
+  });
   accountFailure.state.account = () => Promise.resolve(fail('UNAVAILABLE'));
   expect(await accountFailure.controller.onForeground()).toMatchObject({ phase: 'error' });
   accountFailure.state.account = () => Promise.resolve(fail('SESSION_EXPIRED'));
-  expect(await accountFailure.controller.start(session)).toMatchObject({
+  expect(await accountFailure.controller.start(session, '2026-12-29')).toMatchObject({
     phase: 'blocked',
     authExpired: true,
   });
@@ -234,7 +243,7 @@ it('drops stale account and day responses after a session or page change', async
   const staleAccount = create();
   const accountGate = deferred<ApiResult<AccountResponse>>();
   staleAccount.state.account = () => accountGate.promise;
-  const pendingStart = staleAccount.controller.start(session);
+  const pendingStart = staleAccount.controller.start(session, '2026-12-29');
   staleAccount.controller.forgetSession();
   accountGate.resolve(ok(account));
   expect(await pendingStart).toMatchObject({ phase: 'loading' });
@@ -292,7 +301,24 @@ it('updates on foreground, refreshes the account and detects new records', async
     sinceVersion: 'v_7',
   });
   state.changes = () => Promise.resolve(fail('UNAVAILABLE'));
-  expect(await controller.checkChanges()).toMatchObject({ pendingCount: 1 });
+  const failedChanges = await controller.checkChanges();
+  expect(failedChanges).toMatchObject({
+    pendingCount: 1,
+    changeError: '网络暂时不可用，请稍后重试。',
+  });
+  expect(failedChanges.pageError).toContain('网络');
+  expect(failedChanges.entries.map((item) => item.entryId)).toStrictEqual(['e2', 'e3']);
+  state.changes = () => Promise.resolve(fail('UNAVAILABLE'));
+  expect(await controller.checkChanges()).toBe(failedChanges);
+  state.changes = () => Promise.resolve(ok({ addedCount: 1, firstAddedId: 'e4', version: 'v_8' }));
+  const recoveredChanges = await controller.checkChanges();
+  expect(recoveredChanges).toMatchObject({
+    pendingCount: 1,
+    pendingFirstId: 'e4',
+    changeError: '',
+  });
+  expect(recoveredChanges.pageError).toContain('网络');
+  expect(recoveredChanges).not.toBe(failedChanges);
   state.changes = () => Promise.resolve(fail('SESSION_EXPIRED'));
   expect(await controller.checkChanges()).toMatchObject({
     phase: 'blocked',
@@ -364,6 +390,98 @@ it('loads older and newer windows, guards duplicates and reports page failures',
   newerGate.resolve(ok(dayRead([entry('e4')], { after: null })));
   await loadingOlder;
   await loadingNewer;
+});
+
+it('keeps paging and refresh locks when a poll fails', async () => {
+  const { controller, state } = create();
+  await controller.start(session);
+  state.changes = () => Promise.resolve(ok({ addedCount: 1, firstAddedId: 'e4', version: 'v_8' }));
+  await controller.checkChanges();
+  const olderGate = deferred<ApiResult<DayReadResponse>>();
+  const newerGate = deferred<ApiResult<DayReadResponse>>();
+  const refreshGate = deferred<ApiResult<DayReadResponse>>();
+  state.day = (input) => {
+    if (input.cursor === 'b') return olderGate.promise;
+    if (input.cursor === 'a') return newerGate.promise;
+    return refreshGate.promise;
+  };
+  const older = controller.loadOlder();
+  const newer = controller.loadNewer();
+  const refresh = controller.refreshNew();
+  expect(controller.getState()).toMatchObject({
+    loadingOlder: true,
+    loadingNewer: true,
+    refreshing: true,
+  });
+  state.changes = () => Promise.resolve(fail('UNAVAILABLE'));
+  const failed = await controller.checkChanges();
+  expect(failed).toMatchObject({
+    loadingOlder: true,
+    loadingNewer: true,
+    refreshing: true,
+    changeError: '网络暂时不可用，请稍后重试。',
+  });
+  const requests = state.dayRequests.length;
+  expect(await controller.loadOlder()).toBe(failed);
+  expect(await controller.loadNewer()).toBe(failed);
+  expect(await controller.refreshNew()).toBe(failed);
+  expect(state.dayRequests).toHaveLength(requests);
+  olderGate.resolve(ok(dayRead([entry('e1')], { before: null })));
+  newerGate.resolve(ok(dayRead([entry('e4')], { after: null })));
+  refreshGate.resolve(
+    ok(dayRead([entry('e4'), entry('e5')], { version: 'v_9', before: null, after: null })),
+  );
+  await Promise.all([older, newer, refresh]);
+  expect(controller.getState()).toMatchObject({
+    loadingOlder: false,
+    loadingNewer: false,
+    refreshing: false,
+    version: 'v_9',
+  });
+});
+
+it('keeps the latest polling request and ignores older out-of-order responses', async () => {
+  const { controller, state } = create();
+  await controller.start(session);
+  const first = deferred<ApiResult<DayChangesResponse>>();
+  const second = deferred<ApiResult<DayChangesResponse>>();
+  let calls = 0;
+  state.changes = () => {
+    calls += 1;
+    return calls === 1 ? first.promise : second.promise;
+  };
+  const older = controller.checkChanges();
+  const newer = controller.checkChanges();
+  second.resolve(ok({ addedCount: 2, firstAddedId: 'e4', version: 'v_9' }));
+  expect(await newer).toMatchObject({ pendingCount: 2, pendingFirstId: 'e4' });
+  first.resolve(ok({ addedCount: 1, firstAddedId: 'e4', version: 'v_8' }));
+  expect(await older).toMatchObject({ pendingCount: 2, pendingFirstId: 'e4' });
+});
+
+it('records and clears polling errors on an empty day without wiping page errors', async () => {
+  const { controller, state } = create();
+  state.day = () =>
+    Promise.resolve(ok(dayRead([], { before: null, after: null, version: 'v_7', total: 0 })));
+  await controller.start(session);
+  expect(controller.getState().phase).toBe('empty');
+  state.changes = () => Promise.resolve(fail('UNAVAILABLE'));
+  const failed = await controller.checkChanges();
+  expect(failed).toMatchObject({
+    phase: 'empty',
+    changeError: '网络暂时不可用，请稍后重试。',
+  });
+  state.changes = () => Promise.resolve(ok({ addedCount: 0, firstAddedId: null, version: 'v_8' }));
+  expect(await controller.checkChanges()).toMatchObject({ phase: 'empty', changeError: '' });
+
+  const paging = create();
+  await paging.controller.start(session);
+  paging.state.day = () => Promise.resolve(fail('UNAVAILABLE'));
+  expect((await paging.controller.loadOlder()).pageError).toContain('网络');
+  paging.state.changes = () =>
+    Promise.resolve(ok({ addedCount: 0, firstAddedId: null, version: 'v_8' }));
+  const checked = await paging.controller.checkChanges();
+  expect(checked.pageError).toContain('网络');
+  expect(checked.changeError).toBe('');
 });
 
 it('discards paged responses after the day changes', async () => {
