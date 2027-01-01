@@ -277,6 +277,7 @@ it('keeps calendar selection, marks and previews across navigation and midnight'
   await p.goToday();
   expect(p.data.day).toBe(user.today);
   reply('day', ok({ ...batch, items: [], total: 0 }));
+  reply('day', ok({ ...batch, items: [], total: 0 }));
   await p.onDay({ currentTarget: { dataset: { day } } });
   expect(p.data.text).toBe('');
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T00:00:00Z'));
@@ -1515,4 +1516,40 @@ it('refreshes a cached preview in parallel, evicts old months and clears on acco
   expect(p.data.cells).toHaveLength(0);
   expect(p.data.text).toBe('');
   await another;
+});
+
+it('reconciles a stale preview against the newer month count', async () => {
+  reply('month', ok({ days: [{ day, count: 1 }] }));
+  reply('day', ok({ ...batch, items: [], total: 0 }));
+  reply('day', ok({ ...batch, items: [{ ...entry, text: 'fresh' }], total: 1 }));
+  const p = await openCalendar();
+  expect(client(0).readDay).toHaveBeenCalledTimes(2);
+  expect(p.data).toMatchObject({ day, count: 1, text: 'fresh', busy: false });
+  expect(p.data.cells.find((cell) => cell.day === day)?.marked).toBe(true);
+});
+
+it('updates a stale mark when the preview has a newer entry', async () => {
+  reply('month', ok({ days: [] }));
+  reply('day', ok({ ...batch, items: [entry], total: 1 }));
+  const p = await openCalendar();
+  expect(client(0).readDay).toHaveBeenCalledTimes(1);
+  expect(p.data).toMatchObject({ day, count: 1, text: entry.text, busy: false });
+  expect(p.data.cells.find((cell) => cell.day === day)?.marked).toBe(true);
+});
+
+it('discards a preview retry that resolves after switching months', async () => {
+  reply('month', ok({ days: [{ day, count: 1 }] }));
+  reply('day', ok({ ...batch, items: [], total: 0 }));
+  const retry = deferReply('day');
+  const p = mount(calendar);
+  const showing = p.onShow();
+  await flush();
+  expect(client(0).readDay).toHaveBeenCalledTimes(2);
+  reply('month', ok({ days: [] }));
+  const previous = p.onPrev();
+  await flush();
+  await previous;
+  retry.resolve(ok({ ...batch, items: [entry], total: 1 }));
+  await showing;
+  expect(p.data).toMatchObject({ month: '2026-11', day: '2026-11-01', count: 0, text: '' });
 });

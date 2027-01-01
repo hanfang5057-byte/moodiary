@@ -22,6 +22,7 @@
     >
 <view class="page-top">
  <template is="header" data="{{label,today:true,hideRings:true}}"/></view>
+<view wx:if="{{view.pageError || view.changeError}}" class="link" bindtap="onRetry">{{view.pageError || view.changeError}} 重试</view>
 <view wx:if="{{view.phase!=='ready'}}" class="placeholder">
  <template wx:if="{{view.phase === 'loading'}}" is="loading"/>
  <view wx:elif="{{view.phase === 'empty'}}" class="state" bindtap="onRetry">
@@ -32,7 +33,6 @@
  <template wx:elif="{{view.phase !== 'ready'}}" is="error" data="{{title:'日记加载失败',message:view.message}}"/>
  </view>
  <block wx:else>
-  <view wx:if="{{view.pageError}}" class="link" bindtap="onRetry">{{view.pageError}} 重试</view>
   <view wx:if="{{view.loadingOlder}}" class="message">正在加载更早的记录…</view>
   <view wx:for="{{entryViews}}" wx:key="entryId" id="entry-{{item.entryId}}" class="entry"><template is="entry" data="{{item,textStyle}}"/></view>
   <view wx:if="{{view.loadingNewer}}" class="message">正在加载后面的记录…</view>

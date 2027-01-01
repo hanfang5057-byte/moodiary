@@ -1,4 +1,8 @@
-import type { AccountResponse, SessionResponse } from '../../shared/contracts/identity.js';
+import type {
+  AccountResponse,
+  SessionRequest,
+  SessionResponse,
+} from '../../shared/contracts/identity.js';
 import type {
   DayChangesRequest,
   DayChangesResponse,
@@ -6,6 +10,7 @@ import type {
   DayReadResponse,
 } from '../../shared/contracts/reading.js';
 import type { ApiFailure, ApiResult } from '../api-client.js';
+import { openSession } from '../auth.js';
 import {
   applyChanges,
   applyNewer,
@@ -29,6 +34,7 @@ export const TODAY_PAGE_SIZE = 20;
 
 export interface TodayApi {
   setToken(token: string): void;
+  createSession(input: SessionRequest): Promise<ApiResult<SessionResponse>>;
   readAccount(): Promise<ApiResult<AccountResponse>>;
   readDay(input: DayReadRequest): Promise<ApiResult<DayReadResponse>>;
   readDayChanges(input: DayChangesRequest): Promise<ApiResult<DayChangesResponse>>;
@@ -45,7 +51,7 @@ export class TodayController {
   private session: SessionResponse | null = null;
   private accountKey: string | null = null;
   private epoch = 0;
-  private changeFailure: TodayState | null = null;
+  private changeRequest = 0;
 
   constructor(deps: TodayDeps) {
     this.deps = deps;
@@ -53,6 +59,10 @@ export class TodayController {
 
   getState(): TodayState {
     return this.state;
+  }
+
+  refreshReaderSession(): Promise<ApiResult<SessionResponse>> {
+    return openSession(this.deps.api, true);
   }
 
   private commit(next: TodayState): TodayState {
@@ -72,18 +82,46 @@ export class TodayController {
     return this.commit(initialFailure(this.state, failureMessage(failure)));
   }
 
-  private failPage(failure: ApiFailure): TodayState {
+  private failPage(failure: ApiFailure, patch: Partial<TodayState> = {}): TodayState {
     if (failure.code === 'SESSION_EXPIRED') {
       return this.expireSession();
     }
-    return this.commit(pageFailure(this.state, failureMessage(failure)));
+    return this.commit(pageFailure({ ...this.state, ...patch }, failureMessage(failure)));
+  }
+
+  syncSession(session: SessionResponse): 'same' | 'renewed' | 'account' {
+    if (this.session?.token === session.token && this.session.accountKey === session.accountKey) {
+      this.session = session;
+      return 'same';
+    }
+    const changedAccount = this.accountKey !== null && this.accountKey !== session.accountKey;
+    this.session = session;
+    this.accountKey = session.accountKey;
+    this.deps.api.setToken(session.token);
+    this.epoch += 1;
+    this.changeRequest += 1;
+    if (changedAccount) return 'account';
+    this.commit({
+      ...this.state,
+      loadingOlder: false,
+      loadingNewer: false,
+      refreshing: false,
+    });
+    return 'renewed';
+  }
+
+  failSession(message: string): TodayState {
+    this.session = null;
+    this.deps.api.setToken('');
+    this.epoch += 1;
+    this.changeRequest += 1;
+    return this.commit({ ...blockedState(message), day: this.state.day, authExpired: true });
   }
 
   async start(session: SessionResponse, localDay = session.today): Promise<TodayState> {
     this.session = session;
     this.accountKey = session.accountKey;
     this.deps.api.setToken(session.token);
-    this.changeFailure = null;
     this.state = {
       ...initialTodayState(),
       day: session.today,
@@ -186,7 +224,7 @@ export class TodayController {
       return this.state;
     }
     if (!result.ok) {
-      return this.failPage(result.error);
+      return this.failPage(result.error, { loadingOlder: false });
     }
     return this.commit(applyOlder(this.state, result.value));
   }
@@ -209,7 +247,7 @@ export class TodayController {
       return this.state;
     }
     if (!result.ok) {
-      return this.failPage(result.error);
+      return this.failPage(result.error, { loadingNewer: false });
     }
     return this.commit(applyNewer(this.state, result.value));
   }
@@ -221,25 +259,25 @@ export class TodayController {
     const day = this.state.day;
     const sinceVersion = this.state.version;
     const epoch = this.epoch;
+    const request = ++this.changeRequest;
     const result = await this.deps.api.readDayChanges({ day, sinceVersion });
-    if (epoch !== this.epoch || day !== this.state.day || sinceVersion !== this.state.version) {
+    if (
+      request !== this.changeRequest ||
+      epoch !== this.epoch ||
+      day !== this.state.day ||
+      sinceVersion !== this.state.version
+    ) {
       return this.state;
     }
     if (!result.ok) {
       if (result.error.code === 'SESSION_EXPIRED') {
         return this.expireSession();
       }
-      const failed = this.failPage(result.error);
-      this.changeFailure = failed;
-      return failed;
+      const message = failureMessage(result.error);
+      if (this.state.changeError === message) return this.state;
+      return this.commit({ ...this.state, changeError: message });
     }
-    const failure = this.changeFailure;
-    this.changeFailure = null;
-    const next = applyChanges(this.state, result.value);
-    if (failure !== this.state || next.pageError === '') {
-      return this.commit(next);
-    }
-    return this.commit({ ...next, pageError: '' });
+    return this.commit(applyChanges(this.state, result.value));
   }
 
   async refreshNew(): Promise<TodayState> {
@@ -259,7 +297,7 @@ export class TodayController {
       return this.state;
     }
     if (!result.ok) {
-      return this.failPage(result.error);
+      return this.failPage(result.error, { refreshing: false });
     }
     return this.commit(
       loadedState(
@@ -285,7 +323,6 @@ export class TodayController {
 
   forgetSession(): void {
     this.session = null;
-    this.changeFailure = null;
     this.deps.api.setToken('');
     this.epoch += 1;
   }

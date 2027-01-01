@@ -21,6 +21,7 @@ export interface TodayState {
   readonly loadingOlder: boolean;
   readonly loadingNewer: boolean;
   readonly pageError: string;
+  readonly changeError: string;
   readonly pendingCount: number;
   readonly pendingFirstId: string | null;
   readonly refreshing: boolean;
@@ -42,6 +43,7 @@ export function initialTodayState(): TodayState {
     loadingOlder: false,
     loadingNewer: false,
     pageError: '',
+    changeError: '',
     pendingCount: 0,
     pendingFirstId: null,
     refreshing: false,
@@ -96,6 +98,7 @@ export function loadingState(state: TodayState, day: string): TodayState {
     loadingOlder: false,
     loadingNewer: false,
     pageError: '',
+    changeError: '',
     pendingCount: 0,
     pendingFirstId: null,
     refreshing: false,
@@ -121,6 +124,7 @@ export function loadedState(
     loadingOlder: false,
     loadingNewer: false,
     pageError: '',
+    changeError: '',
     pendingCount: 0,
     pendingFirstId: null,
     refreshing: false,
@@ -142,6 +146,7 @@ export function initialFailure(state: TodayState, message: string): TodayState {
     loadingOlder: false,
     loadingNewer: false,
     pageError: '',
+    changeError: '',
     pendingCount: 0,
     pendingFirstId: null,
     refreshing: false,
@@ -152,9 +157,6 @@ export function initialFailure(state: TodayState, message: string): TodayState {
 export function pageFailure(state: TodayState, message: string): TodayState {
   return {
     ...state,
-    loadingOlder: false,
-    loadingNewer: false,
-    refreshing: false,
     pageError: message,
   };
 }
@@ -214,15 +216,17 @@ export function applyNewer(state: TodayState, response: DayReadResponse): TodayS
 }
 
 export function applyChanges(state: TodayState, changes: DayChangesResponse): TodayState {
-  if (state.pendingCount === changes.addedCount && state.pendingFirstId === changes.firstAddedId)
-    return state;
+  const same =
+    state.pendingCount === changes.addedCount && state.pendingFirstId === changes.firstAddedId;
+  if (same && state.changeError === '') return state;
   if (changes.addedCount === 0) {
-    return { ...state, pendingCount: 0, pendingFirstId: null };
+    return { ...state, pendingCount: 0, pendingFirstId: null, changeError: '' };
   }
   return {
     ...state,
     pendingCount: changes.addedCount,
     pendingFirstId: changes.firstAddedId,
+    changeError: '',
   };
 }
 

@@ -148,10 +148,12 @@ export const page = registerPage({
       this.showPreview(day, 0, '', '');
       return;
     }
+    const expectedCount = result.value.days.find((item) => item.day === day)?.count ?? 0;
     await this.select(
       day,
       day === previewDay ? preview : undefined,
       preserve || Boolean(showCache && cached.day === day),
+      expectedCount,
     );
   },
   showPreview(day: string, count: number, time: string, text: string) {
@@ -163,7 +165,12 @@ export const page = registerPage({
     stateOf(this).loaded = true;
     this.setData({ ...view, busy: false });
   },
-  async select(day: string, preview?: ReturnType<ApiClient['readDay']>, preserve = false) {
+  async select(
+    day: string,
+    preview?: ReturnType<ApiClient['readDay']>,
+    preserve = false,
+    expectedCount?: number,
+  ) {
     const state = stateOf(this);
     const connection = state.connection;
     if (connection === null || day > this.data.today) return;
@@ -172,24 +179,43 @@ export const page = registerPage({
     state.loaded = false;
     if (!preserve)
       this.setData({ day, caption: caption(day), busy: true, error: '', text: '', count: 0 });
-    const result = await (preview ?? connection.api.readDay({ day, limit: 1 }));
-    if (
-      id !== state.taskEpoch ||
-      session !== state.sessionEpoch ||
-      state.connection !== connection
-    ) {
-      return;
-    }
-    if (!result.ok) {
-      if (result.error.code === 'SESSION_EXPIRED') {
-        this.dropSession(failureMessage(result.error));
+    let result = await (preview ?? connection.api.readDay({ day, limit: 1 }));
+    let retried = false;
+    for (;;) {
+      if (
+        id !== state.taskEpoch ||
+        session !== state.sessionEpoch ||
+        state.connection !== connection
+      ) {
         return;
       }
-      this.setData({ busy: false, error: failureMessage(result.error) });
+      if (!result.ok) {
+        if (result.error.code === 'SESSION_EXPIRED') {
+          this.dropSession(failureMessage(result.error));
+          return;
+        }
+        this.setData({ busy: false, error: failureMessage(result.error) });
+        return;
+      }
+      const total = result.value.total;
+      const currentMarked = this.data.cells.some((cell) => cell.day === day && cell.marked);
+      const stalePreview =
+        expectedCount === undefined ? currentMarked && total === 0 : total < expectedCount;
+      if (!retried && stalePreview) {
+        retried = true;
+        result = await connection.api.readDay({ day, limit: 1 });
+        continue;
+      }
+      const marked = total > 0;
+      if (currentMarked !== marked) {
+        this.setData({
+          cells: this.data.cells.map((cell) => (cell.day === day ? { ...cell, marked } : cell)),
+        });
+      }
+      const first = result.value.items[0];
+      this.showPreview(day, total, first?.time ?? '时间未记', first?.text ?? '');
       return;
     }
-    const first = result.value.items[0];
-    this.showPreview(day, result.value.total, first?.time ?? '时间未记', first?.text ?? '');
   },
   onPick(e: { detail: { value: string } }) {
     return this.loadMonth(e.detail.value);

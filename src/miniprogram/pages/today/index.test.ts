@@ -4,6 +4,8 @@ import { z } from 'zod';
 import type { Entry } from '../../../shared/contracts/journal.js';
 import type { Media } from '../../../shared/contracts/media.js';
 import type { TodayState } from '../../reader/model.js';
+import { createApiClient } from '../../api-client.js';
+import { openSession } from '../../auth.js';
 
 vi.mock('../../config.js', () => ({
   SERVICE_API_BASE: 'https://api.example.test',
@@ -572,20 +574,16 @@ it('reads today, restores targets, polls new records', async () => {
         requestId: 'req_2',
       },
     });
-  await page.onShow.call(context);
-  expect(context.data.view).toMatchObject({
-    phase: 'blocked',
-    authExpired: true,
-    entries: [],
-  });
-  expect([...storage.keys()].some((key) => key.includes('session'))).toBe(false);
-
-  accountReply = (options) => options.success({ statusCode: 200, data: accountResponse });
   const sessionRequests = requests.filter((request) =>
     request.url.endsWith('/api/v1/session'),
   ).length;
-  await page.onRetry.call(context);
-  expect(context.data.view.phase).toBe('ready');
+  await page.onShow.call(context);
+  expect(context.data.view).toMatchObject({
+    phase: 'ready',
+    authExpired: false,
+  });
+  expect(context.data.view.entries.map((item) => item.entryId)).toStrictEqual(['e2', 'e3']);
+  expect([...storage.keys()].some((key) => key.includes('session'))).toBe(false);
   expect(requests.filter((request) => request.url.endsWith('/api/v1/session')).length).toBe(
     sessionRequests + 1,
   );
@@ -1253,6 +1251,289 @@ it('surfaces a change polling failure without dropping loaded entries', async ()
   poll();
   await flush();
   expect(requests.map((r) => new URL(r.url).pathname)).toStrictEqual(['/api/v1/days/changes']);
-  expect(c.data.view.pageError).toContain('网络');
+  expect(c.data.view.changeError).toContain('网络');
   expect(c.data.view.entries.map((item) => item.entryId)).toStrictEqual(['e2', 'e3']);
+});
+
+it('reuses another page renewal and ignores a late 401 from the old token', async () => {
+  if (!page) throw new Error('missing page');
+  const t1 = { ...sessionResponse, expiresAt: '2026-12-28T06:00:20.000Z' };
+  const t2 = { ...sessionResponse, token: 'renewed-token' };
+  sessionReply = (options) => options.success({ statusCode: 200, data: t1 });
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  const poll = intervalCallback;
+  if (poll === null) throw new Error('polling was not scheduled');
+  c.data.scrollTop = 123;
+  const heldT1: { value: RequestOptions | null } = { value: null };
+  changesReply = (options) => {
+    heldT1.value = options;
+  };
+  poll();
+  await flush();
+  if (heldT1.value === null) throw new Error('old token request was not sent');
+  expect(heldT1.value.header.Authorization).toBe('Bearer reader-token');
+
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T06:01:00Z'));
+  sessionReply = (options) => options.success({ statusCode: 200, data: t2 });
+  const other = createApiClient({ baseUrl: 'https://api.example.test' });
+  expect(await openSession(other, true)).toStrictEqual({ ok: true, value: t2 });
+  const sessions = requests.filter((request) => request.url.endsWith('/api/v1/session')).length;
+  changesReply = (options) =>
+    options.success({
+      statusCode: 200,
+      data: { addedCount: 0, firstAddedId: null, version: 'v_8' },
+    });
+  const beforeReturn = requests.length;
+  await page.onShow.call(c);
+  expect(requests.filter((request) => request.url.endsWith('/api/v1/session'))).toHaveLength(
+    sessions,
+  );
+  const renewed = requests
+    .slice(beforeReturn)
+    .filter((request) => request.url.endsWith('/api/v1/days/changes'));
+  expect(renewed).toHaveLength(1);
+  expect(renewed[0]?.header.Authorization).toBe('Bearer renewed-token');
+  expect(c.data.scrollTop).toBe(123);
+  expect(c.data.view.entries.map((item) => item.entryId)).toStrictEqual(['e2', 'e3']);
+
+  heldT1.value.success({
+    statusCode: 401,
+    data: { error: { code: 'SESSION_EXPIRED', retryable: false }, requestId: 'old-token' },
+  });
+  await flush();
+  expect(c.data.view).toMatchObject({ phase: 'ready', authExpired: false });
+  expect(c.data.view.entries.map((item) => item.entryId)).toStrictEqual(['e2', 'e3']);
+  expect(requests.filter((request) => request.url.endsWith('/api/v1/session'))).toHaveLength(
+    sessions,
+  );
+  await page.onUnload.call(c);
+  activeContext = null;
+});
+
+it('clears old content when the shared session switches account', async () => {
+  if (!page) throw new Error('missing page');
+  const t1 = { ...sessionResponse, expiresAt: '2026-12-28T06:00:20.000Z' };
+  const t2 = {
+    ...sessionResponse,
+    token: 'other-token',
+    accountKey: '22222222-2222-4222-8222-222222222222',
+  };
+  sessionReply = (options) => options.success({ statusCode: 200, data: t1 });
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  expect(c.data.view.entries.map((item) => item.entryId)).toStrictEqual(['e2', 'e3']);
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T06:01:00Z'));
+  sessionReply = (options) => options.success({ statusCode: 200, data: t2 });
+  const other = createApiClient({ baseUrl: 'https://api.example.test' });
+  expect(await openSession(other, true)).toStrictEqual({ ok: true, value: t2 });
+  const pendingDay: { value: RequestOptions | null } = { value: null };
+  dayReply = (options) => {
+    pendingDay.value = options;
+  };
+  requests = [];
+  const showing = page.onShow.call(c);
+  await flush();
+  expect(c.data.view).toMatchObject({ phase: 'loading', entries: [] });
+  if (pendingDay.value === null) throw new Error('new account request was not sent');
+  expect(pendingDay.value.header.Authorization).toBe('Bearer other-token');
+  pendingDay.value.success({ statusCode: 200, data: dayResponse([entry('b1')]) });
+  await showing;
+  expect(c.data.view.phase).toBe('ready');
+  expect(c.data.view.entries.map((item) => item.entryId)).toStrictEqual(['b1']);
+  await page.onUnload.call(c);
+  activeContext = null;
+});
+
+it('blocks when session renewal fails and recovers on retry', async () => {
+  if (!page) throw new Error('missing page');
+  const t1 = { ...sessionResponse, expiresAt: '2026-12-28T06:00:20.000Z' };
+  const t2 = { ...sessionResponse, token: 'retry-token' };
+  sessionReply = (options) => options.success({ statusCode: 200, data: t1 });
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T06:01:00Z'));
+  sessionReply = (options) => options.fail({ errMsg: 'offline' });
+  await page.onShow.call(c);
+  expect(c.data.view).toMatchObject({ phase: 'blocked', authExpired: true, entries: [] });
+  expect(c.data.view.message).toContain('网络');
+  sessionReply = (options) => options.success({ statusCode: 200, data: t2 });
+  await page.onRetry.call(c);
+  expect(c.data.view.phase).toBe('ready');
+  expect(c.data.view.entries.map((item) => item.entryId)).toStrictEqual(['e2', 'e3']);
+  await page.onUnload.call(c);
+  activeContext = null;
+});
+
+it('blocks when retry cannot renew the session and recovers on a later retry', async () => {
+  if (!page) throw new Error('missing page');
+  const t1 = { ...sessionResponse, expiresAt: '2026-12-28T06:00:20.000Z' };
+  const t2 = { ...sessionResponse, token: 'retry-token' };
+  sessionReply = (options) => options.success({ statusCode: 200, data: t1 });
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T06:01:00Z'));
+  sessionReply = (options) => options.fail({ errMsg: 'offline' });
+  await page.onRetry.call(c);
+  expect(c.data.view).toMatchObject({ phase: 'blocked', authExpired: true, entries: [] });
+  expect(c.data.view.message).toContain('网络');
+  sessionReply = (options) => options.success({ statusCode: 200, data: t2 });
+  await page.onRetry.call(c);
+  expect(c.data.view.phase).toBe('ready');
+  await page.onUnload.call(c);
+  activeContext = null;
+});
+
+it('recovers with a fresh login after polling expires the session', async () => {
+  if (!page) throw new Error('missing page');
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  const poll = intervalCallback;
+  if (poll === null) throw new Error('polling was not scheduled');
+  const sessions = requests.filter((request) => request.url.endsWith('/api/v1/session')).length;
+  changesReply = (options) =>
+    options.success({
+      statusCode: 401,
+      data: { error: { code: 'SESSION_EXPIRED', retryable: false }, requestId: 'expired' },
+    });
+  sessionReply = (options) => options.fail({ errMsg: 'offline' });
+  poll();
+  await flush();
+  await flush();
+  expect(c.data.view).toMatchObject({ phase: 'blocked', authExpired: true, entries: [] });
+  expect(c.data.view.message).toContain('网络');
+  sessionReply = (options) =>
+    options.success({ statusCode: 200, data: { ...sessionResponse, token: 'fresh-token' } });
+  await page.onRetry.call(c);
+  expect(c.data.view.phase).toBe('ready');
+  expect(requests.filter((request) => request.url.endsWith('/api/v1/session'))).toHaveLength(
+    sessions + 2,
+  );
+  await page.onUnload.call(c);
+  activeContext = null;
+});
+
+it('discards a session renewal that finishes after unload', async () => {
+  if (!page) throw new Error('missing page');
+  const t1 = { ...sessionResponse, expiresAt: '2026-12-28T06:00:20.000Z' };
+  const t2 = { ...sessionResponse, token: 'late-token' };
+  sessionReply = (options) => options.success({ statusCode: 200, data: t1 });
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T06:01:00Z'));
+  const held: { value: RequestOptions | null } = { value: null };
+  sessionReply = (options) => {
+    held.value = options;
+  };
+  requests = [];
+  const showing = page.onShow.call(c);
+  await flush();
+  if (held.value === null) throw new Error('renewal request was not sent');
+  await page.onUnload.call(c);
+  activeContext = null;
+  held.value.success({ statusCode: 200, data: t2 });
+  await showing;
+  expect(requests.filter((request) => request.url.endsWith('/api/v1/session'))).toHaveLength(1);
+});
+
+it('discards an account restart that finishes after unload', async () => {
+  if (!page) throw new Error('missing page');
+  const t1 = { ...sessionResponse, expiresAt: '2026-12-28T06:00:20.000Z' };
+  const t2 = {
+    ...sessionResponse,
+    token: 'other-token',
+    accountKey: '22222222-2222-4222-8222-222222222222',
+  };
+  sessionReply = (options) => options.success({ statusCode: 200, data: t1 });
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T06:01:00Z'));
+  sessionReply = (options) => options.success({ statusCode: 200, data: t2 });
+  const other = createApiClient({ baseUrl: 'https://api.example.test' });
+  await openSession(other, true);
+  const pendingDay: { value: RequestOptions | null } = { value: null };
+  dayReply = (options) => {
+    pendingDay.value = options;
+  };
+  requests = [];
+  const showing = page.onShow.call(c);
+  await flush();
+  if (pendingDay.value === null) throw new Error('new account request was not sent');
+  await page.onUnload.call(c);
+  activeContext = null;
+  pendingDay.value.success({ statusCode: 200, data: dayResponse([entry('late')]) });
+  await showing;
+  expect(requests.filter((request) => request.url.endsWith('/api/v1/session'))).toHaveLength(0);
+});
+
+it('restarts a loading day when the session is renewed on another page', async () => {
+  if (!page) throw new Error('missing page');
+  const t1 = { ...sessionResponse, expiresAt: '2026-12-28T06:01:10.000Z' };
+  const t2 = { ...sessionResponse, token: 'renewed-token' };
+  sessionReply = (options) => options.success({ statusCode: 200, data: t1 });
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  const pendingDays: RequestOptions[] = [];
+  dayReply = (options) => {
+    pendingDays.push(options);
+  };
+  const retrying = page.onRetry.call(c);
+  await flush();
+  await flush();
+  expect(pendingDays).toHaveLength(1);
+  const oldDay = pendingDays[0];
+  if (oldDay === undefined) throw new Error('loading day request was not sent');
+  expect(oldDay.header.Authorization).toBe('Bearer reader-token');
+
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T06:02:00Z'));
+  sessionReply = (options) => options.success({ statusCode: 200, data: t2 });
+  const other = createApiClient({ baseUrl: 'https://api.example.test' });
+  await openSession(other, true);
+  const showing = page.onShow.call(c);
+  await flush();
+  await flush();
+  expect(pendingDays).toHaveLength(2);
+  const newDay = pendingDays[1];
+  if (newDay === undefined) throw new Error('renewed day request was not sent');
+  expect(newDay.header.Authorization).toBe('Bearer renewed-token');
+  newDay.success({
+    statusCode: 200,
+    data: dayResponse([entry('new')], { version: 'v_9', before: null, after: null }),
+  });
+  await showing;
+  expect(c.data.view).toMatchObject({ phase: 'ready', version: 'v_9' });
+  expect(c.data.view.entries.map((item) => item.entryId)).toStrictEqual(['new']);
+  oldDay.success({
+    statusCode: 200,
+    data: dayResponse([entry('old')], { version: 'v_8', before: null, after: null }),
+  });
+  await retrying;
+  await flush();
+  expect(c.data.view.entries.map((item) => item.entryId)).toStrictEqual(['new']);
+  await page.onUnload.call(c);
+  activeContext = null;
 });
