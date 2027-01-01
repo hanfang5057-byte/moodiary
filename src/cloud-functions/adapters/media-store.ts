@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { mediaSchema } from '../../shared/contracts/media.js';
-import { err, ok } from '../../shared/result.js';
+import { err, ok, type Result } from '../../shared/result.js';
+import type { ErrorCode } from '../../shared/errors.js';
 import type { MediaStore } from '../modules/media/index.js';
 import { decodeRpc, type DataApi } from './data-api.js';
 import { isUuid } from './uuid.js';
@@ -18,6 +19,14 @@ const fileTargetSchema = z.strictObject({
 });
 
 export function createMediaStore(api: DataApi): MediaStore {
+  async function command(
+    name: string,
+    args: Readonly<Record<string, unknown>>,
+  ): Promise<Result<void, ErrorCode>> {
+    const decoded = decodeRpc(await api.rpc(name, args), z.boolean());
+    if (!decoded.ok) return decoded;
+    return decoded.value ? ok(undefined) : err<ErrorCode>('UNAVAILABLE');
+  }
   return {
     async cleanupExpired(input) {
       const result = await api.rpc('p2_media_cleanup', {
@@ -27,6 +36,26 @@ export function createMediaStore(api: DataApi): MediaStore {
       const decoded = decodeRpc(result, cleanupSchema);
       if (!decoded.ok) return err(decoded.error);
       return ok({ objectKeys: decoded.value });
+    },
+    async stageObject(input) {
+      return command('p2_media_stage_object', {
+        p_account_id: input.accountKey,
+        p_object_key: input.objectKey,
+        p_expires_at: input.expiresAt,
+      });
+    },
+    async markObjectDeleting(input) {
+      return command('p2_media_cleanup_mark', {
+        p_account_id: input.accountKey,
+        p_object_key: input.objectKey,
+        p_now: input.now,
+      });
+    },
+    async acknowledgeCleanup(input) {
+      return command('p2_media_cleanup_ack', {
+        p_account_id: input.accountKey,
+        p_object_key: input.objectKey,
+      });
     },
     async lookupUpload(input) {
       const result = await api.rpc('p2_media_upload_lookup', {

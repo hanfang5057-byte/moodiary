@@ -37,6 +37,31 @@ function isUncertainCommitError(code: ErrorCode): boolean {
   return code === 'UNAVAILABLE' || code === 'RATE_LIMITED';
 }
 
+async function drainCleanup(
+  deps: Pick<MediaDeps, 'store' | 'objects'>,
+  accountKey: string,
+  objectKeys: readonly string[],
+): Promise<void> {
+  for (const objectKey of objectKeys) {
+    const deleted = await deps.objects.delete(objectKey);
+    if (!deleted.ok) continue;
+    await deps.store.acknowledgeCleanup({ accountKey, objectKey });
+  }
+}
+
+async function abandonStagedObject(
+  deps: Pick<MediaDeps, 'store' | 'objects'>,
+  accountKey: string,
+  objectKey: string,
+  now: string,
+): Promise<void> {
+  const marked = await deps.store.markObjectDeleting({ accountKey, objectKey, now });
+  if (!marked.ok) return;
+  const deleted = await deps.objects.delete(objectKey);
+  if (!deleted.ok) return;
+  await deps.store.acknowledgeCleanup({ accountKey, objectKey });
+}
+
 export function normalizeMediaName(value: string): string | null {
   const trimmed = value.trim();
   const segments = trimmed.split(/[\\/]/);
@@ -64,9 +89,7 @@ export async function uploadMedia(
   );
   const cleanup = await deps.store.cleanupExpired({ accountKey: principal.accountKey, now });
   if (!cleanup.ok) return err(cleanup.error);
-  for (const objectKey of cleanup.value.objectKeys) {
-    await deps.objects.delete(objectKey);
-  }
+  await drainCleanup(deps, principal.accountKey, cleanup.value.objectKeys);
   const lookup = await deps.store.lookupUpload({
     accountKey: principal.accountKey,
     uploadKey: input.uploadKey,
@@ -121,8 +144,18 @@ export async function uploadMedia(
               hasThumb: false,
             };
   const objectKey = `media/${deps.ids.newId()}/original`;
+  const expiresAt = deps.clock.toUtcIso(nowMs + MEDIA_UPLOAD_TTL_MS);
+  const staged = await deps.store.stageObject({
+    accountKey: principal.accountKey,
+    objectKey,
+    expiresAt,
+  });
+  if (!staged.ok) return err(staged.error);
   const put = await deps.objects.put(objectKey, input.bytes);
-  if (!put.ok) return err(put.error);
+  if (!put.ok) {
+    await abandonStagedObject(deps, principal.accountKey, objectKey, now);
+    return err(put.error);
+  }
   const commit = await deps.store.commitUpload({
     accountKey: principal.accountKey,
     uploadKey: input.uploadKey,
@@ -131,16 +164,18 @@ export async function uploadMedia(
     mediaId,
     objectKey,
     media,
-    expiresAt: deps.clock.toUtcIso(nowMs + MEDIA_UPLOAD_TTL_MS),
+    expiresAt,
     now,
   });
   if (!commit.ok) {
     if (!isUncertainCommitError(commit.error)) {
-      await deps.objects.delete(objectKey);
+      await abandonStagedObject(deps, principal.accountKey, objectKey, now);
     }
     return err(commit.error);
   }
-  if (!commit.value.created) await deps.objects.delete(objectKey);
+  if (!commit.value.created) {
+    await abandonStagedObject(deps, principal.accountKey, objectKey, now);
+  }
   return ok(commit.value.media);
 }
 

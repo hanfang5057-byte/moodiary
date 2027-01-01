@@ -167,6 +167,9 @@ export const page = registerPage({
     state.connection = null;
     state.pendingRestore = null;
     if (this.data.day === '') return;
+    state.media.setApi(null);
+    state.mediaObserver.disconnect();
+    state.mediaObserver = NOOP_MEDIA_OBSERVER;
     const opened = await connect();
     if (id !== state.sessionEpoch) return;
     if (!opened.ok) {
@@ -183,6 +186,7 @@ export const page = registerPage({
     if (!sameAccount || !state.loaded) {
       await this.load('initial');
     } else {
+      this.bindMediaObserver();
       this.setData({ busy: false });
     }
   },

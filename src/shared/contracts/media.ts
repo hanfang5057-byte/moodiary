@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_MEDIA_DIMENSION, MAX_MEDIA_DURATION_MS, MAX_MEDIA_PIXELS } from '../limits.js';
 
 export const mediaIdSchema = z.string().min(1).max(128);
 
@@ -20,25 +21,34 @@ export const baseMediaShape = {
   hasThumb: z.boolean(),
 };
 
-export const imageMediaSchema = z.strictObject({
-  ...baseMediaShape,
-  kind: z.literal('image'),
-  width: z.number().int().positive(),
-  height: z.number().int().positive(),
-});
+const dimensionSchema = z.number().int().positive().max(MAX_MEDIA_DIMENSION);
+const durationSchema = z.number().int().nonnegative().max(MAX_MEDIA_DURATION_MS);
+const withinPixelBudget = (value: { readonly width: number; readonly height: number }) =>
+  value.width * value.height <= MAX_MEDIA_PIXELS;
 
-export const videoMediaSchema = z.strictObject({
-  ...baseMediaShape,
-  kind: z.literal('video'),
-  width: z.number().int().positive(),
-  height: z.number().int().positive(),
-  durationMs: z.number().int().nonnegative(),
-});
+export const imageMediaSchema = z
+  .strictObject({
+    ...baseMediaShape,
+    kind: z.literal('image'),
+    width: dimensionSchema,
+    height: dimensionSchema,
+  })
+  .refine(withinPixelBudget, { message: 'invalid pixel budget' });
+
+export const videoMediaSchema = z
+  .strictObject({
+    ...baseMediaShape,
+    kind: z.literal('video'),
+    width: dimensionSchema,
+    height: dimensionSchema,
+    durationMs: durationSchema,
+  })
+  .refine(withinPixelBudget, { message: 'invalid pixel budget' });
 
 export const audioMediaSchema = z.strictObject({
   ...baseMediaShape,
   kind: z.literal('audio'),
-  durationMs: z.number().int().nonnegative(),
+  durationMs: durationSchema,
 });
 
 export const fileMediaSchema = z.strictObject({

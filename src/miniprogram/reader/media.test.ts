@@ -58,10 +58,15 @@ let previews: unknown[] = [];
 let openedFiles: string[] = [];
 let openedOptions: Array<{ filePath: string; showMenu?: boolean; fileType?: string }> = [];
 let openDocumentFails = false;
+let lateOpenFailure = false;
+let pendingOpenFailure: (() => void) | null = null;
 
 interface MockObserver {
   relativeToViewport(margins: unknown): MockObserver;
-  observe(selector: string, callback: (result: { id: string }) => void): void;
+  observe(
+    selector: string,
+    callback: (result: { id: string; intersectionRatio?: number }) => void,
+  ): void;
   disconnect(): void;
 }
 interface WxMock {
@@ -149,7 +154,10 @@ const wxMock: WxMock = {
   }) {
     openedFiles.push(options.filePath);
     openedOptions.push(options);
-    if (openDocumentFails) options.fail?.();
+    if (openDocumentFails) {
+      if (lateOpenFailure) pendingOpenFailure = options.fail ?? null;
+      else options.fail?.();
+    }
   },
 };
 vi.stubGlobal('wx', wxMock);
@@ -180,6 +188,8 @@ beforeEach(() => {
   openedFiles = [];
   openedOptions = [];
   openDocumentFails = false;
+  lateOpenFailure = false;
+  pendingOpenFailure = null;
   downloadCalls = [];
   downloadImpl = (id) =>
     Promise.resolve({
@@ -263,6 +273,7 @@ it('formats sizes, times, widths and speed cycles', () => {
   expect(mediaSpeedAfter(9)).toBe(1);
   expect(imageDisplayHeight(100, 50, 300)).toBe(150);
   expect(imageDisplayHeight(100, 10, 300)).toBe(80);
+  expect(imageDisplayHeight(1, 100_000, 300)).toBe(1600);
   expect(videoDisplayHeight(320, 180, 300)).toBe(169);
   expect(videoDisplayHeight(100, 400, 300)).toBe(300);
   expect(videoDisplayHeight(1000, 100, 300)).toBe(160);
@@ -293,30 +304,39 @@ it('observes nearby entries when intersection observers are available', () => {
   fallback.disconnect();
   expect(seen).toStrictEqual([]);
 
-  const holder: { callback: ((result: { id: string }) => void) | null } = { callback: null };
+  const holder: {
+    callback: ((result: { id: string; intersectionRatio?: number }) => void) | null;
+  } = { callback: null };
   let disconnected = false;
   let margins: unknown = null;
-  wxMock.createIntersectionObserver = () => ({
-    relativeToViewport(value) {
-      margins = value;
-      return this;
-    },
-    observe(selector, listener) {
-      expect(selector).toBe('.entry');
-      holder.callback = listener;
-    },
-    disconnect() {
-      disconnected = true;
-    },
-  });
+  let options: unknown = null;
+  wxMock.createIntersectionObserver = (...args: unknown[]) => {
+    options = args[0];
+    return {
+      relativeToViewport(value) {
+        margins = value;
+        return this;
+      },
+      observe(selector, listener) {
+        expect(selector).toBe('.entry');
+        holder.callback = listener;
+      },
+      disconnect() {
+        disconnected = true;
+      },
+    };
+  };
   const observer = observeNearbyMedia((entryId) => seen.push(entryId));
+  expect(options).toStrictEqual({ observeAll: true });
   expect(margins).toStrictEqual({ top: 200, bottom: 200 });
   const callback = holder.callback;
   if (callback === null) throw new Error('observer callback was not registered');
   callback({ id: 'entry-e1' });
+  callback({ id: 'entry-out', intersectionRatio: 0 });
+  callback({ id: 'entry-e2', intersectionRatio: 0.5 });
   callback({ id: 'bad' });
   callback({ id: 'entry-' });
-  expect(seen).toStrictEqual(['e1']);
+  expect(seen).toStrictEqual(['e1', 'e2']);
   observer.disconnect();
   expect(disconnected).toBe(true);
   delete wxMock.createIntersectionObserver;
@@ -838,32 +858,41 @@ it('plays one audio source at a time with seek, speed and lifecycle events', asy
   expect(context.play).toHaveBeenCalledTimes(2);
 
   await controller.toggleAudio(second);
-  expect(contexts).toHaveLength(1);
+  expect(contexts).toHaveLength(2);
   expect(context.stop).toHaveBeenCalledTimes(1);
-  expect(context.src).toBe('/tmp/two');
+  expect(context.destroy).toHaveBeenCalledTimes(1);
+  const secondContext = contexts[1];
+  if (secondContext === undefined) throw new Error('second audio context was not created');
+  expect(secondContext.src).toBe('/tmp/two');
   expect(controller.stateOf('one')).toMatchObject({ playing: false, currentMs: 0 });
   expect(controller.stateOf('two').phase).toBe('ready');
-  context.duration = 0;
-  context.emit('canplay');
-  expect(controller.stateOf('two').durationMs).toBe(0);
-  context.emit('ended');
-  expect(controller.stateOf('two')).toMatchObject({ playing: false, currentMs: 0 });
+  context.emit('play');
   context.emit('error');
+  expect(controller.stateOf('one')).toMatchObject({ playing: false, currentMs: 0 });
+  expect(controller.stateOf('two').phase).toBe('ready');
+  secondContext.duration = 0;
+  secondContext.emit('canplay');
+  expect(controller.stateOf('two').durationMs).toBe(0);
+  secondContext.emit('ended');
+  expect(controller.stateOf('two')).toMatchObject({ playing: false, currentMs: 0 });
+  secondContext.emit('error');
   expect(controller.stateOf('two')).toMatchObject({
     phase: 'error',
     error: '音频播放失败，请重试',
   });
 
   controller.suspendAudio();
-  expect(context.destroy).toHaveBeenCalledTimes(1);
+  expect(secondContext.destroy).toHaveBeenCalledTimes(1);
   controller.suspendAudio();
   for (const event of ['time', 'canplay', 'ended', 'error', 'play', 'pause'] as const) {
     context.emit(event);
+    secondContext.emit(event);
   }
   expect(controller.stateOf('one').playing).toBe(false);
+  expect(controller.stateOf('two').playing).toBe(false);
 
   await controller.toggleAudio(second);
-  expect(contexts).toHaveLength(2);
+  expect(contexts).toHaveLength(3);
   controller.reset();
   expect(unlinked).toContain('/tmp/one');
   expect(unlinked).toContain('/tmp/two');
@@ -936,4 +965,76 @@ it('stops the previous audio before a slow or failing source switch completes', 
   expect(contexts).toHaveLength(2);
   expect(failing.stateOf('one')).toMatchObject({ playing: false, currentMs: 0 });
   expect(failing.stateOf('two').phase).toBe('error');
+});
+
+it('cancels a multi-item preview and native open when the session changes', async () => {
+  const controller = new MediaController();
+  controller.setApi(api);
+  const first = deferred<ApiResult<DownloadedMedia>>();
+  const second = deferred<ApiResult<DownloadedMedia>>();
+  downloadImpl = (id) => (id === 'a' ? first.promise : second.promise);
+  const previewing = controller.preview([makeImage('a'), makeImage('b')], 'a');
+  await flush();
+  first.resolve({
+    ok: true,
+    value: { tempFilePath: '/tmp/a', contentType: 'image/jpeg', contentLength: 100 },
+  });
+  await flush();
+  controller.setApi({ downloadMedia: () => Promise.reject(new Error('new session')) });
+  second.resolve({
+    ok: true,
+    value: { tempFilePath: '/tmp/b', contentType: 'image/jpeg', contentLength: 100 },
+  });
+  await previewing;
+  await flush();
+  expect(previews).toStrictEqual([]);
+  expect(unlinked).toContain('/tmp/b');
+
+  const document = deferred<ApiResult<DownloadedMedia>>();
+  controller.setApi(api);
+  statSize = 2048;
+  downloadImpl = () => document.promise;
+  const opening = controller.openFile(makeFile('f'));
+  await flush();
+  controller.reset();
+  document.resolve({
+    ok: true,
+    value: { tempFilePath: '/tmp/f', contentType: 'application/pdf', contentLength: 2048 },
+  });
+  await opening;
+  await flush();
+  expect(openedFiles).toStrictEqual([]);
+  expect(unlinked).toContain('/tmp/f');
+});
+
+it('ignores a late native open failure after the session changes', async () => {
+  const controller = new MediaController();
+  controller.setApi(api);
+  statSize = 2048;
+  downloadImpl = (id) =>
+    Promise.resolve({
+      ok: true,
+      value: { tempFilePath: `/tmp/${id}`, contentType: 'application/pdf', contentLength: 2048 },
+    });
+  openDocumentFails = true;
+  lateOpenFailure = true;
+  await controller.openFile(makeFile('f', 2048));
+  controller.reset();
+  const fail = pendingOpenFailure;
+  if (fail === null) throw new Error('openDocument failure callback was not captured');
+  fail();
+  expect(controller.stateOf('f')).toStrictEqual(IDLE_MEDIA_STATE);
+  lateOpenFailure = false;
+  openDocumentFails = false;
+});
+
+it('pauses native media actions while the session is unavailable', async () => {
+  const controller = new MediaController();
+  await controller.preview([makeImage('a')], 'a');
+  await controller.openFile(makeFile('f'));
+  await controller.toggleAudio(makeAudio('s'));
+  expect(downloadCalls).toStrictEqual([]);
+  expect(previews).toStrictEqual([]);
+  expect(openedFiles).toStrictEqual([]);
+  expect(contexts).toStrictEqual([]);
 });

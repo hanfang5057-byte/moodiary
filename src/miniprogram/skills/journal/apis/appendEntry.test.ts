@@ -699,7 +699,7 @@ it('surfaces local upload-state failures and second-cycle expiration', async () 
     image1: '/tmp/a.jpg',
   });
   expect(readFailed.structuredContent).toMatchObject({ code: 'UNAVAILABLE', retryable: true });
-  expect(readFailed.content[0]?.text).toContain('无法读取附件上传状态');
+  expect(readFailed.content[0]?.text).toContain('无法读取待确认操作');
   expect(uploads).toStrictEqual([]);
   failStorageReadAt = null;
 
@@ -722,10 +722,11 @@ it('surfaces local upload-state failures and second-cycle expiration', async () 
     text: '再次上传仍过期。',
     image1: '/tmp/c.jpg',
   });
-  expect(secondUploadExpired.structuredContent).toStrictEqual({
+  expect(secondUploadExpired.structuredContent).toMatchObject({
     code: 'EXPIRED',
     retryable: false,
   });
+  expect(typeof secondUploadExpired.structuredContent?.retryKey).toBe('string');
 
   uploadReply = (options, index) => {
     options.success({
@@ -747,16 +748,18 @@ it('surfaces local upload-state failures and second-cycle expiration', async () 
     appendCalls += 1;
     options.success(requestError(410, 'EXPIRED', false));
   };
-  failStorageWriteAt = storageWriteCount + 2;
+  failStorageWriteAt = storageWriteCount + 4;
   const appendAdvanceFailed = await appendEntry({
     ...validInput,
     text: '追加时更新状态失败。',
     image1: '/tmp/d.jpg',
   });
-  expect(appendAdvanceFailed.structuredContent).toStrictEqual({
-    code: 'EXPIRED',
-    retryable: false,
+  expect(appendAdvanceFailed.structuredContent).toMatchObject({
+    code: 'UNAVAILABLE',
+    retryable: true,
   });
+  expect(typeof appendAdvanceFailed.structuredContent?.retryKey).toBe('string');
+  expect(appendAdvanceFailed.content[0]?.text).toContain('无法更新附件上传状态');
   expect(appendCalls).toBe(1);
   failStorageWriteAt = null;
 
@@ -765,10 +768,11 @@ it('surfaces local upload-state failures and second-cycle expiration', async () 
     text: '第二轮追加仍过期。',
     image1: '/tmp/e.jpg',
   });
-  expect(appendSecondExpired.structuredContent).toStrictEqual({
+  expect(appendSecondExpired.structuredContent).toMatchObject({
     code: 'EXPIRED',
     retryable: false,
   });
+  expect(typeof appendSecondExpired.structuredContent?.retryKey).toBe('string');
   expect(appendCalls).toBe(3);
 
   const textOnlyExpired = await appendEntry({ ...validInput, text: '纯文字追加过期。' });
@@ -797,5 +801,606 @@ it('surfaces local upload-state failures and second-cycle expiration', async () 
     code: 'EXPIRED',
     retryable: false,
     retryKey: pendingKey,
+  });
+});
+
+function mediaResponse(id: string) {
+  return JSON.stringify({
+    id,
+    kind: 'image',
+    name: 'photo.png',
+    mime: 'image/png',
+    bytes: 3,
+    hasThumb: false,
+    width: 1,
+    height: 2,
+  });
+}
+
+it('replays the stored final append request after a lost receipt even when local files are gone', async () => {
+  appendReply = (options) => options.fail({ errMsg: 'timeout' });
+  const first = await appendEntry({ ...validInput, image1: '/tmp/gone.jpg' });
+  const key = first.structuredContent?.retryKey;
+  expect(typeof key).toBe('string');
+  expect(first.content[0]?.text).toContain('尚未确认');
+  expect(uploads).toHaveLength(1);
+  const firstAppend = requests.filter((item) => item.url.endsWith('/append'));
+  expect(firstAppend).toHaveLength(1);
+  expect(JSON.parse(firstAppend[0]?.data ?? '{}')).toMatchObject({ mediaIds: ['media-0'] });
+
+  uploadThrows = true;
+  appendReply = (options) => options.success({ statusCode: 201, data: appendResponse });
+  const retry = await appendEntry({
+    ...validInput,
+    image1: '/tmp/gone.jpg',
+    operation: key,
+  });
+  expect(retry).toStrictEqual({
+    isError: false,
+    content: [{ type: 'text', text: '已记下 2026-12-28 的记录。' }],
+    structuredContent: {
+      entryId: appendResponse.entryId,
+      day: appendResponse.day,
+      path: '/pages/today/index',
+    },
+  });
+  expect(uploads).toHaveLength(1);
+  const appendRequests = requests.filter((item) => item.url.endsWith('/append'));
+  expect(appendRequests).toHaveLength(2);
+  expect(appendRequests[1]?.header['Idempotency-Key']).toBe(key);
+  expect(JSON.parse(appendRequests[1]?.data ?? '{}')).toStrictEqual({
+    day: '2026-12-28',
+    time: '08:00',
+    text: '早上去公园跑了五公里。',
+    mediaIds: ['media-0'],
+  });
+  expect(requests.at(-1)?.url).toContain('/append');
+});
+
+it('rejects changed, omitted or reordered attachments for a pending operation', async () => {
+  uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
+  const initial = await appendEntry({
+    ...validInput,
+    text: '附件变化测试。',
+    image1: '/tmp/a.jpg',
+    image2: '/tmp/b.jpg',
+  });
+  const key = initial.structuredContent?.retryKey;
+  if (typeof key !== 'string') throw new Error('pending key was not returned');
+  expect(uploads).toHaveLength(1);
+  const uploadCount = uploads.length;
+  const appendCount = requests.filter((item) => item.url.endsWith('/append')).length;
+
+  const changed = await appendEntry({
+    ...validInput,
+    text: '附件变化测试。',
+    image1: '/tmp/a.jpg',
+    image2: '/tmp/c.jpg',
+    operation: key,
+  });
+  expect(changed.structuredContent).toMatchObject({ code: 'KEY_CONFLICT', retryable: false });
+  expect(changed.content[0]?.text).toContain('没有匹配');
+  const reordered = await appendEntry({
+    ...validInput,
+    text: '附件变化测试。',
+    image1: '/tmp/b.jpg',
+    image2: '/tmp/a.jpg',
+    operation: key,
+  });
+  expect(reordered.structuredContent).toMatchObject({ code: 'KEY_CONFLICT' });
+  const omitted = await appendEntry({
+    ...validInput,
+    text: '附件变化测试。',
+    image1: '/tmp/a.jpg',
+    operation: key,
+  });
+  expect(omitted.structuredContent).toMatchObject({ code: 'KEY_CONFLICT' });
+
+  const ambiguous = await appendEntry({
+    ...validInput,
+    text: '附件变化测试。',
+    image1: '/tmp/a.jpg',
+    image2: '/tmp/c.jpg',
+  });
+  expect(ambiguous.structuredContent).toStrictEqual({
+    code: 'KEY_CONFLICT',
+    retryKey: key,
+    retryable: false,
+  });
+  expect(ambiguous.content[0]?.text).toContain('同文记录');
+  expect(uploads).toHaveLength(uploadCount);
+  expect(requests.filter((item) => item.url.endsWith('/append')).length).toBe(appendCount);
+
+  uploadReply = (options, index) => {
+    options.success({ statusCode: 201, data: mediaResponse(`media-new-${index}`) });
+  };
+  appendReply = (options) => options.success({ statusCode: 201, data: appendResponse });
+  const fresh = await appendEntry({
+    ...validInput,
+    text: '附件变化测试。',
+    image1: '/tmp/c.jpg',
+    operation: 'new',
+  });
+  expect(fresh).toMatchObject({ isError: false });
+  expect(uploads.length).toBe(uploadCount + 1);
+  expect(requests.at(-1)?.header['Idempotency-Key']).not.toBe(key);
+});
+
+it('coalesces concurrent same-key retries into one upload group and one receipt', async () => {
+  uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
+  const initial = await appendEntry({
+    ...validInput,
+    text: '并发重试测试。',
+    image1: '/tmp/a.jpg',
+  });
+  const key = initial.structuredContent?.retryKey;
+  if (typeof key !== 'string') throw new Error('pending key was not returned');
+  const uploadBaseline = uploads.length;
+  const appendBaseline = requests.filter((item) => item.url.endsWith('/append')).length;
+  let calls = 0;
+  uploadReply = (options) => {
+    calls += 1;
+    if (calls === 1) {
+      options.success(uploadError(410, 'EXPIRED', false));
+      return;
+    }
+    options.success({ statusCode: 201, data: mediaResponse(`media-concurrent-${calls}`) });
+  };
+  appendReply = (options) => options.success({ statusCode: 201, data: appendResponse });
+  const retry = {
+    ...validInput,
+    text: '并发重试测试。',
+    image1: '/tmp/a.jpg',
+    operation: key,
+  };
+  const [left, right] = await Promise.all([appendEntry(retry), appendEntry(retry)]);
+  expect(left.structuredContent).toMatchObject({ entryId: appendResponse.entryId });
+  expect(right.structuredContent).toMatchObject({ entryId: appendResponse.entryId });
+  const newUploads = uploads.slice(uploadBaseline);
+  const suffix = key.slice(3);
+  expect(newUploads.map((item) => item.header['Idempotency-Key'])).toStrictEqual([
+    `up_${suffix}_0_0`,
+    `up_${suffix}_1_0`,
+  ]);
+  const appends = requests.filter(
+    (item) => item.url.endsWith('/append') && item.header['Idempotency-Key'] === key,
+  );
+  expect(appends.length).toBe(appendBaseline + 1);
+  expect(JSON.parse(appends.at(-1)?.data ?? '{}')).toMatchObject({
+    mediaIds: ['media-concurrent-2'],
+  });
+});
+
+it('isolates attachment operation state across accounts and restores it on return', async () => {
+  uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
+  const first = await appendEntry({
+    ...validInput,
+    text: '账户隔离附件。',
+    image1: '/tmp/a.jpg',
+  });
+  const keyA = first.structuredContent?.retryKey;
+  if (typeof keyA !== 'string') throw new Error('pending key was not returned');
+
+  sessionReply = (options) =>
+    options.success({
+      statusCode: 200,
+      data: { ...sessionResponse, accountKey: 'B', token: 'writer-token-b' },
+    });
+  const onB = await appendEntry({
+    ...validInput,
+    text: '账户隔离附件。',
+    image1: '/tmp/a.jpg',
+  });
+  const keyB = onB.structuredContent?.retryKey;
+  expect(typeof keyB).toBe('string');
+  expect(keyB).not.toBe(keyA);
+  const cross = await appendEntry({
+    ...validInput,
+    text: '账户隔离附件。',
+    image1: '/tmp/a.jpg',
+    operation: keyA,
+  });
+  expect(cross.structuredContent).toMatchObject({ code: 'KEY_CONFLICT' });
+  expect(cross.structuredContent?.retryKey).toBeUndefined();
+
+  sessionReply = (options) => options.success({ statusCode: 200, data: sessionResponse });
+  uploadReply = (options, index) => {
+    options.success({ statusCode: 201, data: mediaResponse(`media-${index}`) });
+  };
+  appendReply = (options) => options.success({ statusCode: 201, data: appendResponse });
+  const restored = await appendEntry({
+    ...validInput,
+    text: '账户隔离附件。',
+    image1: '/tmp/a.jpg',
+    operation: keyA,
+  });
+  expect(restored).toMatchObject({ isError: false });
+  expect(restored.structuredContent).toMatchObject({ entryId: appendResponse.entryId });
+  expect(uploads.at(-1)?.formData.operationId).toBe(keyA);
+});
+
+const pendingStorageKey = 'little-days.append.pending-operations.' + sessionResponse.accountKey;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function recordsOf(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value) ? value.filter(isRecord) : [];
+}
+
+function pendingOperations(): Array<Record<string, unknown>> {
+  return recordsOf(storage.get(pendingStorageKey));
+}
+
+function updatePending(
+  key: string,
+  update: (item: Record<string, unknown>) => Record<string, unknown>,
+): void {
+  storage.set(
+    pendingStorageKey,
+    pendingOperations().map((item) => (item['key'] === key ? update(item) : item)),
+  );
+}
+
+function restoreWx(): void {
+  vi.stubGlobal('wx', original);
+}
+
+it('fails closed when pending state disappears or loses its final request', async () => {
+  const baseGet = (key: string) => original.getStorageSync(key);
+  let reads = 0;
+  vi.stubGlobal('wx', {
+    ...original,
+    getStorageSync(key: string) {
+      const value = baseGet(key);
+      reads += 1;
+      return reads === 2 && key === pendingStorageKey ? '' : value;
+    },
+  });
+  try {
+    const vanished = await appendEntry({
+      ...validInput,
+      text: '状态消失测试。',
+      image1: '/tmp/a.jpg',
+    });
+    expect(vanished.structuredContent).toMatchObject({ code: 'KEY_CONFLICT' });
+    expect(vanished.content[0]?.text).toContain('没有匹配');
+  } finally {
+    restoreWx();
+  }
+
+  appendReply = (options) => options.fail({ errMsg: 'timeout' });
+  const first = await appendEntry({
+    ...validInput,
+    text: '最终请求缺失测试。',
+    image1: '/tmp/a.jpg',
+  });
+  const key = first.structuredContent?.retryKey;
+  if (typeof key !== 'string') throw new Error('pending key was not returned');
+  updatePending(key, (item) => {
+    const copy = { ...item };
+    delete copy.appendRequest;
+    return copy;
+  });
+  uploadThrows = true;
+  const before = requests.filter((item) => item.url.endsWith('/append')).length;
+  const missing = await appendEntry({
+    ...validInput,
+    text: '最终请求缺失测试。',
+    image1: '/tmp/a.jpg',
+    operation: key,
+  });
+  expect(missing.structuredContent).toMatchObject({
+    code: 'UNAVAILABLE',
+    retryable: true,
+    retryKey: key,
+  });
+  expect(missing.content[0]?.text).toContain('最终请求缺失');
+  expect(requests.filter((item) => item.url.endsWith('/append')).length).toBe(before);
+});
+
+it('reloads state when recording an upload or rotating an attempt is stale', async () => {
+  uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
+  const initial = await appendEntry({
+    ...validInput,
+    text: '上传记录过期测试。',
+    image1: '/tmp/a.jpg',
+  });
+  const key = initial.structuredContent?.retryKey;
+  if (typeof key !== 'string') throw new Error('pending key was not returned');
+  let mutated = false;
+  uploadReply = (options, index) => {
+    if (!mutated) {
+      mutated = true;
+      updatePending(key, (item) => ({ ...item, uploadAttempt: 1 }));
+    }
+    options.success({ statusCode: 201, data: mediaResponse(`media-record-${index}`) });
+  };
+  appendReply = (options) => options.success({ statusCode: 201, data: appendResponse });
+  const recorded = await appendEntry({
+    ...validInput,
+    text: '上传记录过期测试。',
+    image1: '/tmp/a.jpg',
+    operation: key,
+  });
+  expect(recorded).toMatchObject({ isError: false });
+
+  uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
+  const expiredInitial = await appendEntry({
+    ...validInput,
+    text: '上传轮次过期测试。',
+    image1: '/tmp/b.jpg',
+  });
+  const expiredKey = expiredInitial.structuredContent?.retryKey;
+  if (typeof expiredKey !== 'string') throw new Error('pending key was not returned');
+  let expiredOnce = false;
+  uploadReply = (options, index) => {
+    if (!expiredOnce) {
+      expiredOnce = true;
+      updatePending(expiredKey, (item) => ({ ...item, uploadAttempt: 1 }));
+      options.success(uploadError(410, 'EXPIRED', false));
+      return;
+    }
+    options.success({ statusCode: 201, data: mediaResponse(`media-expired-${index}`) });
+  };
+  const rotated = await appendEntry({
+    ...validInput,
+    text: '上传轮次过期测试。',
+    image1: '/tmp/b.jpg',
+    operation: expiredKey,
+  });
+  expect(rotated).toMatchObject({ isError: false });
+  expect(uploads.filter((item) => item.formData.operationId === expiredKey)).toHaveLength(3);
+});
+
+it('reloads state when appending is stale and preserves operation keys on state write failures', async () => {
+  appendReply = (options) => options.fail({ errMsg: 'timeout' });
+  const initial = await appendEntry({
+    ...validInput,
+    text: '追加轮次过期测试。',
+    image1: '/tmp/a.jpg',
+  });
+  const key = initial.structuredContent?.retryKey;
+  if (typeof key !== 'string') throw new Error('pending key was not returned');
+  let expiredOnce = false;
+  appendReply = (options) => {
+    if (!expiredOnce) {
+      expiredOnce = true;
+      updatePending(key, (item) => ({ ...item, uploadAttempt: 1 }));
+      options.success(requestError(410, 'EXPIRED', false));
+      return;
+    }
+    options.success({ statusCode: 201, data: appendResponse });
+  };
+  uploadReply = (options, index) => {
+    options.success({ statusCode: 201, data: mediaResponse(`media-retry-${index}`) });
+  };
+  const rotated = await appendEntry({
+    ...validInput,
+    text: '追加轮次过期测试。',
+    image1: '/tmp/a.jpg',
+    operation: key,
+  });
+  expect(rotated).toMatchObject({ isError: false });
+
+  uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
+  const recordPending = await appendEntry({
+    ...validInput,
+    text: '记录状态写入失败。',
+    image1: '/tmp/c.jpg',
+  });
+  const recordKey = recordPending.structuredContent?.retryKey;
+  if (typeof recordKey !== 'string') throw new Error('pending key was not returned');
+  uploadReply = (options, index) => {
+    options.success({ statusCode: 201, data: mediaResponse(`media-fail-${index}`) });
+  };
+  failStorageWriteAt = storageWriteCount + 1;
+  const recordFailed = await appendEntry({
+    ...validInput,
+    text: '记录状态写入失败。',
+    image1: '/tmp/c.jpg',
+    operation: recordKey,
+  });
+  failStorageWriteAt = null;
+  expect(recordFailed.structuredContent).toMatchObject({
+    code: 'UNAVAILABLE',
+    retryable: true,
+    retryKey: recordKey,
+  });
+  expect(recordFailed.content[0]?.text).toContain('无法保存已上传附件状态');
+
+  uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
+  const markPending = await appendEntry({
+    ...validInput,
+    text: '标记状态写入失败。',
+    image1: '/tmp/d.jpg',
+    operation: 'new',
+  });
+  const markKey = markPending.structuredContent?.retryKey;
+  if (typeof markKey !== 'string') throw new Error('pending key was not returned');
+  uploadReply = (options, index) => {
+    options.success({ statusCode: 201, data: mediaResponse(`media-mark-${index}`) });
+  };
+  failStorageWriteAt = storageWriteCount + 2;
+  const markFailed = await appendEntry({
+    ...validInput,
+    text: '标记状态写入失败。',
+    image1: '/tmp/d.jpg',
+    operation: markKey,
+  });
+  failStorageWriteAt = null;
+  expect(markFailed.structuredContent).toMatchObject({
+    code: 'UNAVAILABLE',
+    retryable: true,
+    retryKey: markKey,
+  });
+  expect(markFailed.content[0]?.text).toContain('无法保存最终追加请求');
+});
+
+it('reloads state when marking appending is stale', async () => {
+  uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
+  const initial = await appendEntry({
+    ...validInput,
+    text: '标记过期测试。',
+    image1: '/tmp/a.jpg',
+  });
+  const key = initial.structuredContent?.retryKey;
+  if (typeof key !== 'string') throw new Error('pending key was not returned');
+  const baseSet = (storageKey: string, value: unknown) =>
+    original.setStorageSync(storageKey, value);
+  let mutated = false;
+  vi.stubGlobal('wx', {
+    ...original,
+    setStorageSync(storageKey: string, value: unknown) {
+      baseSet(storageKey, value);
+      if (!mutated && Array.isArray(value)) {
+        const operations = recordsOf(value);
+        const item = operations.find((entry) => entry['key'] === key);
+        if (item !== undefined && Array.isArray(item['mediaIds']) && item['mediaIds'].length > 0) {
+          mutated = true;
+          storage.set(
+            storageKey,
+            operations.map((entry) =>
+              entry['key'] === key ? { ...entry, uploadAttempt: 1, mediaIds: [] } : entry,
+            ),
+          );
+        }
+      }
+    },
+  });
+  try {
+    uploadReply = (options, index) => {
+      options.success({ statusCode: 201, data: mediaResponse(`media-stale-${index}`) });
+    };
+    appendReply = (options) => options.success({ statusCode: 201, data: appendResponse });
+    const result = await appendEntry({
+      ...validInput,
+      text: '标记过期测试。',
+      image1: '/tmp/a.jpg',
+      operation: key,
+    });
+    expect(result).toMatchObject({ isError: false });
+    expect(mutated).toBe(true);
+  } finally {
+    restoreWx();
+  }
+});
+
+it('explains retry uncertainty when a retried upload is temporarily unavailable', async () => {
+  uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
+  const initial = await appendEntry({
+    ...validInput,
+    text: '重试上传不可用。',
+    image1: '/tmp/a.jpg',
+  });
+  const key = initial.structuredContent?.retryKey;
+  if (typeof key !== 'string') throw new Error('pending key was not returned');
+  uploadReply = (options) => options.success(uploadError(503, 'UNAVAILABLE', true));
+  const retried = await appendEntry({
+    ...validInput,
+    text: '重试上传不可用。',
+    image1: '/tmp/a.jpg',
+    operation: key,
+  });
+  expect(retried.structuredContent).toMatchObject({
+    code: 'UNAVAILABLE',
+    retryable: true,
+    retryKey: key,
+  });
+  expect(retried.content[0]?.text).toContain('尚未确认');
+});
+
+it('rejects a concurrent retry with a different identity and contains unexpected failures', async () => {
+  appendReply = (options) => options.fail({ errMsg: 'timeout' });
+  const initial = await appendEntry({
+    ...validInput,
+    text: '并发身份测试。',
+    image1: '/tmp/a.jpg',
+  });
+  const key = initial.structuredContent?.retryKey;
+  if (typeof key !== 'string') throw new Error('pending key was not returned');
+  const held: { options: RequestOptions | null } = { options: null };
+  appendReply = (options) => {
+    held.options = options;
+  };
+  const first = appendEntry({
+    ...validInput,
+    text: '并发身份测试。',
+    image1: '/tmp/a.jpg',
+    operation: key,
+  });
+  for (let index = 0; index < 10; index += 1) await Promise.resolve();
+  if (held.options === null) throw new Error('append request was not held');
+  const different = await appendEntry({
+    ...validInput,
+    text: '并发身份测试（改动）。',
+    image1: '/tmp/a.jpg',
+    operation: key,
+  });
+  expect(different.structuredContent).toMatchObject({ code: 'KEY_CONFLICT', retryKey: key });
+  expect(different.content[0]?.text).toContain('同一操作键');
+  held.options.success({ statusCode: 201, data: appendResponse });
+  await first;
+
+  appendReply = (options) => options.fail({ errMsg: 'timeout' });
+  const pendingAgain = await appendEntry({
+    ...validInput,
+    text: '异常中断测试。',
+    image1: '/tmp/b.jpg',
+  });
+  const boomKey = pendingAgain.structuredContent?.retryKey;
+  if (typeof boomKey !== 'string') throw new Error('pending key was not returned');
+  appendReply = () => {
+    throw new Error('append boom');
+  };
+  await expect(
+    appendEntry({
+      ...validInput,
+      text: '异常中断测试。',
+      image1: '/tmp/b.jpg',
+      operation: boomKey,
+    }),
+  ).rejects.toThrow('append boom');
+  appendReply = (options) => options.success({ statusCode: 201, data: appendResponse });
+  expect((await appendEntry({ ...validInput, text: '恢复后的新记录。' })).isError).toBe(false);
+});
+
+it('reuses confirmed attachment uploads when retrying the remaining slots', async () => {
+  let calls = 0;
+  uploadReply = (options, index) => {
+    calls += 1;
+    if (calls === 1) {
+      options.success({ statusCode: 201, data: mediaResponse(`media-first-${index}`) });
+      return;
+    }
+    if (calls === 2) {
+      options.success(uploadError(503, 'UNAVAILABLE', true));
+      return;
+    }
+    options.success({ statusCode: 201, data: mediaResponse(`media-second-${index}`) });
+  };
+  const initial = await appendEntry({
+    ...validInput,
+    text: '部分附件复用测试。',
+    image1: '/tmp/a.jpg',
+    image2: '/tmp/b.jpg',
+  });
+  const key = initial.structuredContent?.retryKey;
+  if (typeof key !== 'string') throw new Error('pending key was not returned');
+  const uploadCount = uploads.length;
+  appendReply = (options) => options.success({ statusCode: 201, data: appendResponse });
+  const retry = await appendEntry({
+    ...validInput,
+    text: '部分附件复用测试。',
+    image1: '/tmp/a.jpg',
+    image2: '/tmp/b.jpg',
+    operation: key,
+  });
+  expect(retry).toMatchObject({ isError: false });
+  expect(uploads).toHaveLength(uploadCount + 1);
+  expect(uploads.at(-1)?.header['Idempotency-Key']).toBe(`up_${key.slice(3)}_0_1`);
+  expect(JSON.parse(requests.at(-1)?.data ?? '{}')).toMatchObject({
+    mediaIds: ['media-first-0', 'media-second-2'],
   });
 });

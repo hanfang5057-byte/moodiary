@@ -1,3 +1,8 @@
+import {
+  MAX_MEDIA_DIMENSION,
+  MAX_MEDIA_DURATION_MS,
+  MAX_MEDIA_PIXELS,
+} from '../../../shared/limits.js';
 import { err, ok, type Result } from '../../../shared/result.js';
 
 export type InspectedMedia =
@@ -42,6 +47,13 @@ const MP4_BRANDS = new Set([
   'dash',
   'msnv',
 ]);
+const PNG_DEPTHS = new Map<number, readonly number[]>([
+  [0, [1, 2, 4, 8, 16]],
+  [2, [8, 16]],
+  [3, [1, 2, 4, 8]],
+  [4, [8, 16]],
+  [6, [8, 16]],
+]);
 
 interface Box {
   readonly type: string;
@@ -62,36 +74,133 @@ function ascii(view: DataView, offset: number, length: number): string {
   return value;
 }
 
+function validDimensions(width: number, height: number): boolean {
+  return (
+    width > 0 &&
+    height > 0 &&
+    width <= MAX_MEDIA_DIMENSION &&
+    height <= MAX_MEDIA_DIMENSION &&
+    width * height <= MAX_MEDIA_PIXELS
+  );
+}
+
+function imageResult(
+  mime: 'image/jpeg' | 'image/png',
+  width: number,
+  height: number,
+): Result<InspectedMedia, MediaInspectError> {
+  if (!validDimensions(width, height)) return err('INVALID_INPUT');
+  return ok({ kind: 'image', mime, width, height });
+}
+
 function inspectJpeg(bytes: Uint8Array, view: DataView): Result<InspectedMedia, MediaInspectError> {
   let offset = 2;
-  while (offset + 1 < bytes.length) {
+  let width = 0;
+  let height = 0;
+  let seenSof = false;
+  while (offset < bytes.length) {
     if (view.getUint8(offset) !== 0xff) return err('INVALID_INPUT');
     let markerOffset = offset + 1;
     while (markerOffset < bytes.length && view.getUint8(markerOffset) === 0xff) markerOffset += 1;
     if (markerOffset >= bytes.length) return err('INVALID_INPUT');
     const marker = view.getUint8(markerOffset);
     offset = markerOffset + 1;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
+    if (marker === 0xd9) return err('INVALID_INPUT');
     if (offset + 2 > bytes.length) return err('INVALID_INPUT');
     const length = view.getUint16(offset);
     if (length < 2 || offset + length > bytes.length) return err('INVALID_INPUT');
     if (JPEG_SOF_MARKERS.has(marker)) {
       if (length < 7) return err('INVALID_INPUT');
-      const height = view.getUint16(offset + 3);
-      const width = view.getUint16(offset + 5);
-      if (width === 0 || height === 0) return err('INVALID_INPUT');
-      return ok({ kind: 'image', mime: 'image/jpeg', width, height });
+      const nextHeight = view.getUint16(offset + 3);
+      const nextWidth = view.getUint16(offset + 5);
+      if (!seenSof) {
+        width = nextWidth;
+        height = nextHeight;
+        seenSof = true;
+      }
     }
-    offset += length;
+    if (marker !== 0xda) {
+      offset += length;
+      continue;
+    }
+    if (!seenSof) return err('INVALID_INPUT');
+    const scanStart = offset + length;
+    let index = scanStart;
+    let restarted = false;
+    while (index < bytes.length) {
+      if (bytes[index] !== 0xff) {
+        index += 1;
+        continue;
+      }
+      if (index + 1 >= bytes.length) return err('INVALID_INPUT');
+      const next = view.getUint8(index + 1);
+      if (next === 0x00 || (next >= 0xd0 && next <= 0xd7)) {
+        index += 2;
+        continue;
+      }
+      if (next === 0xff) {
+        index += 1;
+        continue;
+      }
+      if (next === 0xd9) {
+        if (index === scanStart) return err('INVALID_INPUT');
+        return imageResult('image/jpeg', width, height);
+      }
+      offset = index;
+      restarted = true;
+      break;
+    }
+    if (!restarted) return err('INVALID_INPUT');
   }
   return err('INVALID_INPUT');
 }
 
 function inspectPng(bytes: Uint8Array, view: DataView): Result<InspectedMedia, MediaInspectError> {
-  if (bytes.length < 24 || ascii(view, 12, 4) !== 'IHDR') return err('INVALID_INPUT');
-  const width = view.getUint32(16);
-  const height = view.getUint32(20);
-  if (width === 0 || height === 0) return err('INVALID_INPUT');
-  return ok({ kind: 'image', mime: 'image/png', width, height });
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let sawIdat = false;
+  let sawIend = false;
+  while (offset + 8 <= bytes.length) {
+    const length = view.getUint32(offset);
+    const type = ascii(view, offset + 4, 4);
+    const dataStart = offset + 8;
+    if (length > bytes.length - dataStart || dataStart + length + 4 > bytes.length) {
+      return err('INVALID_INPUT');
+    }
+    if (offset === 8) {
+      if (type !== 'IHDR' || length !== 13) return err('INVALID_INPUT');
+      width = view.getUint32(dataStart);
+      height = view.getUint32(dataStart + 4);
+      const bitDepth = view.getUint8(dataStart + 8);
+      const colorType = view.getUint8(dataStart + 9);
+      const allowed = PNG_DEPTHS.get(colorType);
+      if (
+        allowed === undefined ||
+        !allowed.includes(bitDepth) ||
+        view.getUint8(dataStart + 10) !== 0 ||
+        view.getUint8(dataStart + 11) !== 0 ||
+        view.getUint8(dataStart + 12) > 1
+      ) {
+        return err('INVALID_INPUT');
+      }
+    } else if (type === 'IHDR') {
+      return err('INVALID_INPUT');
+    } else if (type === 'IDAT') {
+      if (length > 0) sawIdat = true;
+    } else if (type === 'IEND') {
+      if (length !== 0 || !sawIdat) return err('INVALID_INPUT');
+      sawIend = true;
+    }
+    offset = dataStart + length + 4;
+    if (sawIend) {
+      if (offset !== bytes.length) return err('INVALID_INPUT');
+      break;
+    }
+  }
+  if (!sawIend) return err('INVALID_INPUT');
+  return imageResult('image/png', width, height);
 }
 
 function readBox(view: DataView, offset: number, limit: number): Box | null {
@@ -99,12 +208,15 @@ function readBox(view: DataView, offset: number, limit: number): Box | null {
   let header = 8;
   if (size === 1) {
     if (offset + 16 > limit) return null;
-    size = view.getUint32(offset + 8) * 2 ** 32 + view.getUint32(offset + 12);
+    const high = view.getUint32(offset + 8);
+    const low = view.getUint32(offset + 12);
+    if (high > 0x1f_ffff) return null;
+    size = high * 2 ** 32 + low;
     header = 16;
   } else if (size === 0) {
     size = limit - offset;
   }
-  if (size < header || offset + size > limit) return null;
+  if (size < header || size > limit - offset) return null;
   const type = ascii(view, offset + 4, 4);
   return { type, payload: offset + header, end: offset + size };
 }
@@ -134,7 +246,7 @@ function readTracks(
   let offset = moov.payload;
   while (offset + 8 <= moov.end) {
     const box = readBox(view, offset, moov.end);
-    if (box === null) return { tracks, mvhd: null };
+    if (box === null) return { tracks: [], mvhd: null };
     if (box.type === 'mvhd') mvhd = box;
     if (box.type === 'trak') {
       const mdia = findBox(view, box.payload, box.end, 'mdia');
@@ -148,6 +260,7 @@ function readTracks(
     }
     offset = box.end;
   }
+  if (offset !== moov.end) return { tracks: [], mvhd: null };
   return { tracks, mvhd };
 }
 
@@ -157,15 +270,22 @@ function readDuration(view: DataView, mvhd: Box): number | null {
   if (version === 1) {
     if (mvhd.payload + 32 > mvhd.end) return null;
     const timescale = view.getUint32(mvhd.payload + 20);
-    const duration = view.getUint32(mvhd.payload + 28);
-    if (timescale === 0) return null;
-    return Math.round((duration * 1000) / timescale);
+    const high = view.getUint32(mvhd.payload + 24);
+    const low = view.getUint32(mvhd.payload + 28);
+    if (timescale === 0 || high > 0x1f_ffff) return null;
+    return toDurationMs(high * 2 ** 32 + low, timescale);
   }
   if (version !== 0 || mvhd.payload + 20 > mvhd.end) return null;
   const timescale = view.getUint32(mvhd.payload + 12);
   const duration = view.getUint32(mvhd.payload + 16);
   if (timescale === 0) return null;
-  return Math.round((duration * 1000) / timescale);
+  return toDurationMs(duration, timescale);
+}
+
+function toDurationMs(duration: number, timescale: number): number | null {
+  const value = Math.round((duration * 1000) / timescale);
+  if (!Number.isSafeInteger(value) || value > MAX_MEDIA_DURATION_MS) return null;
+  return value;
 }
 
 function readTrackSize(
@@ -186,12 +306,20 @@ function readTrackSize(
 
 function inspectMp4(bytes: Uint8Array, view: DataView): Result<InspectedMedia, MediaInspectError> {
   const first = readBox(view, 0, bytes.length);
-  if (first === null || first.type !== 'ftyp' || first.payload + 4 > first.end) {
-    return err('INVALID_INPUT');
-  }
+  if (first === null || first.payload + 8 > first.end) return err('INVALID_INPUT');
   if (!MP4_BRANDS.has(ascii(view, first.payload, 4))) return err('UNSUPPORTED_TYPE');
-  const moov = findBox(view, first.end, bytes.length, 'moov');
-  if (moov === null) return err('INVALID_INPUT');
+  let offset = first.end;
+  let moov: Box | null = null;
+  let hasMediaData = false;
+  while (offset + 8 <= bytes.length) {
+    const box = readBox(view, offset, bytes.length);
+    if (box === null) return err('INVALID_INPUT');
+    if (box.type === 'moov' && moov === null) moov = box;
+    if (box.type === 'mdat' && box.end > box.payload) hasMediaData = true;
+    offset = box.end;
+  }
+  if (offset !== bytes.length) return err('INVALID_INPUT');
+  if (moov === null || !hasMediaData) return err('INVALID_INPUT');
   const { tracks, mvhd } = readTracks(view, moov);
   if (mvhd === null || tracks.length === 0) return err('INVALID_INPUT');
   const durationMs = readDuration(view, mvhd);
@@ -199,7 +327,7 @@ function inspectMp4(bytes: Uint8Array, view: DataView): Result<InspectedMedia, M
   const videoTrack = tracks.find((track) => track.handler === 'vide');
   if (videoTrack !== undefined) {
     const size = readTrackSize(view, videoTrack.box);
-    if (size === null || size.width <= 0 || size.height <= 0) return err('INVALID_INPUT');
+    if (size === null || !validDimensions(size.width, size.height)) return err('INVALID_INPUT');
     return ok({
       kind: 'video',
       mime: 'video/mp4',

@@ -141,10 +141,15 @@ async function applyView(page: TodayPageInstance, state: TodayState): Promise<vo
     patch.scrollTop = 0;
     pendingTarget = null;
   }
-  page.setData(patch);
-  setupMediaObserver(page);
+  page.setData(patch, () => {
+    if (activePage === page) setupMediaObserver(page);
+  });
   if (state.authExpired) {
     stopPolling();
+    mediaObserver?.disconnect();
+    mediaObserver = null;
+    mediaController.setApi(null);
+    mediaController.reset();
   }
   if (state.scrollTarget !== null && state.scrollNonce !== lastScrollNonce) {
     lastScrollNonce = state.scrollNonce;
@@ -197,6 +202,8 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
   const epoch = ++pageEpoch;
   stopPolling();
   pendingTarget = null;
+  mediaObserver?.disconnect();
+  mediaObserver = null;
   mediaController.setApi(null);
   mediaController.reset();
   if (SERVICE_API_BASE === null) {
@@ -305,10 +312,6 @@ function resetPageState(): void {
   currentScrollTop = 0;
   pageEpoch += 1;
   stopPolling();
-  if (mediaObserver !== null) {
-    mediaObserver.disconnect();
-    mediaObserver = null;
-  }
 }
 
 Page({
@@ -330,6 +333,9 @@ Page({
   },
   async onLoad() {
     activePage = null;
+    mediaObserver?.disconnect();
+    mediaObserver = null;
+    mediaController.setApi(null);
     mediaController.reset();
     rememberActivePage(this);
     const layout = readPageShellLayout();
@@ -365,9 +371,13 @@ Page({
     await persistPosition(controller);
   },
   async onUnload() {
+    if (activePage !== this) return;
     visible = false;
     stopPolling();
     activePage = null;
+    mediaObserver?.disconnect();
+    mediaObserver = null;
+    mediaController.setApi(null);
     mediaController.reset();
     const epoch = ++pageEpoch;
     const source = controller;

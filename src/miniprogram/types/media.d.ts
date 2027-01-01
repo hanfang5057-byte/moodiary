@@ -1,5 +1,5 @@
 declare namespace WechatMiniprogram {
   interface Wx {
-    createIntersectionObserver(): IntersectionObserver;
+    createIntersectionObserver(options?: { observeAll?: boolean }): IntersectionObserver;
   }
 }

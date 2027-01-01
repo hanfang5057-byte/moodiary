@@ -149,6 +149,8 @@ let deferNextQuery = false;
 let deferredQueryCallback: ((result: unknown) => void) | null = null;
 let deferNextTick = false;
 let deferredNextTickCallback: (() => void) | null = null;
+let deferNextSetData = false;
+let deferredSetDataCallback: (() => void) | null = null;
 let intervalCallback: (() => void) | null = null;
 let intervalCleared = 0;
 let observerCallback: ((result: { readonly id: string }) => void) | null = null;
@@ -284,6 +286,11 @@ function makeContext(): TodayContext {
     data,
     setData(patch, callback) {
       Object.assign(data, patch);
+      if (deferNextSetData) {
+        deferNextSetData = false;
+        deferredSetDataCallback = callback ?? null;
+        return;
+      }
       callback?.();
     },
   };
@@ -319,6 +326,8 @@ beforeEach(async () => {
   deferredQueryCallback = null;
   deferNextTick = false;
   deferredNextTickCallback = null;
+  deferNextSetData = false;
+  deferredSetDataCallback = null;
   intervalCallback = null;
   intervalCleared = 0;
   observerCallback = null;
@@ -940,6 +949,8 @@ it('does not let an older unload clear a newer page that already started', async
   delayedMeasurement([measurement.view, measurement.entries]);
   await unloading;
   expect(intervalCallback).toBe(timer);
+  await page.onUnload.call(old);
+  expect(intervalCallback).toBe(timer);
   await page.onShow.call(newer);
   expect(requests.at(-1)?.url).toContain('/api/v1/days/changes');
   await page.onUnload.call(newer);
@@ -1047,4 +1058,131 @@ it('handles media previews, audio controls and nearby-entry loading', async () =
     currentTarget: { dataset: { entryId: 'm1', mediaId: 'media-image' } },
   });
   activeContext = null;
+});
+
+it('ignores a stale render callback and media state after page replacement', async () => {
+  if (page === undefined) {
+    throw new Error('today page was not registered');
+  }
+  const first = makeContext();
+  activeContext = first;
+  const loading = page.onLoad.call(first);
+  await page.onShow.call(first);
+  await loading;
+  const poll = intervalCallback;
+  if (poll === null) throw new Error('polling was not scheduled');
+  changesReply = (options) =>
+    options.success({
+      statusCode: 200,
+      data: { addedCount: 1, firstAddedId: 'e4', version: 'v_8' },
+    });
+  deferNextSetData = true;
+  poll();
+  await flush();
+  const staleCallback = deferredSetDataCallback;
+  if (staleCallback === null) throw new Error('render callback was not deferred');
+
+  const second = makeContext();
+  activeContext = second;
+  const loadingSecond = page.onLoad.call(second);
+  await page.onShow.call(second);
+  await loadingSecond;
+  staleCallback();
+  await page.onUnload.call(second);
+  activeContext = null;
+
+  const audio: Media = {
+    id: 'media-audio',
+    kind: 'audio',
+    name: 'note.m4a',
+    mime: 'audio/mp4',
+    bytes: 300,
+    hasThumb: false,
+    durationMs: 2000,
+  };
+  const callbacks: Record<string, (() => void) | undefined> = {};
+  const audioContext = {
+    autoplay: false,
+    src: '',
+    playbackRate: 1,
+    currentTime: 0,
+    duration: 2,
+    paused: true,
+    play() {
+      callbacks['play']?.();
+    },
+    pause() {
+      callbacks['pause']?.();
+    },
+    stop() {},
+    seek() {},
+    destroy() {},
+    onTimeUpdate(listener: () => void) {
+      callbacks['time'] = listener;
+    },
+    onCanplay(listener: () => void) {
+      callbacks['canplay'] = listener;
+    },
+    onEnded(listener: () => void) {
+      callbacks['ended'] = listener;
+    },
+    onError(listener: () => void) {
+      callbacks['error'] = listener;
+    },
+    onPlay(listener: () => void) {
+      callbacks['play'] = listener;
+    },
+    onPause(listener: () => void) {
+      callbacks['pause'] = listener;
+    },
+  };
+  vi.stubGlobal('wx', {
+    ...fakeWx,
+    downloadFile(options: { success(result: { statusCode: number; tempFilePath: string }): void }) {
+      const task = {
+        onHeadersReceived(listener: (result: { header: Record<string, string> }) => void) {
+          listener({ header: { 'Content-Type': 'audio/mp4', 'Content-Length': '300' } });
+          options.success({ statusCode: 200, tempFilePath: '/tmp/media-audio' });
+          return task;
+        },
+      };
+      return task;
+    },
+    getFileSystemManager() {
+      return {
+        unlinkSync() {},
+        statSync() {
+          return { size: 300 };
+        },
+      };
+    },
+    createInnerAudioContext() {
+      return audioContext;
+    },
+  });
+  try {
+    dayReply = (options) => {
+      options.success({
+        statusCode: 200,
+        data: dayResponse([{ ...entry('audio-entry'), media: [audio] }], {
+          before: null,
+          after: null,
+        }),
+      });
+    };
+    const third = makeContext();
+    activeContext = third;
+    const loadingThird = page.onLoad.call(third);
+    await page.onShow.call(third);
+    await loadingThird;
+    await page.onAudioToggle.call(third, {
+      currentTarget: { dataset: { mediaId: 'media-audio' } },
+    });
+    await flush();
+    await page.onUnload.call(third);
+    expect(intervalCallback).toBeNull();
+    activeContext = null;
+  } finally {
+    vi.stubGlobal('wx', fakeWx);
+  }
 });

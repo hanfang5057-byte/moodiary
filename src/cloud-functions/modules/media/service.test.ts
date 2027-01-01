@@ -12,10 +12,28 @@ const now = '2030-01-01T00:00:00.000Z';
 const nowMs = 1_893_456_000_000;
 const expires = '2030-01-02T00:00:00.000Z';
 const objectId = '33333333-3333-4333-8333-333333333333';
-const png = Uint8Array.from([
-  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1,
-  0, 0, 0, 2,
-]);
+function pngChunk(type: string, body: Uint8Array): Uint8Array {
+  return concat(u32(body.length), new TextEncoder().encode(type), body, u32(0));
+}
+
+function completePng(width: number, height: number, pad = 0): Uint8Array {
+  const header = new Uint8Array(13);
+  const view = new DataView(header.buffer);
+  view.setUint32(0, width);
+  view.setUint32(4, height);
+  header[8] = 8;
+  header[9] = 6;
+  const idat = new Uint8Array(1 + pad);
+  idat[0] = 1;
+  return concat(
+    Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', header),
+    pngChunk('IDAT', idat),
+    pngChunk('IEND', new Uint8Array()),
+  );
+}
+
+const png = completePng(1, 2);
 const pdf = new TextEncoder().encode('%PDF-1.7');
 
 function concat(...parts: readonly Uint8Array[]): Uint8Array {
@@ -51,6 +69,7 @@ function mp4(handlerKind: 'vide' | 'soun'): Uint8Array {
   return concat(
     box('ftyp', new TextEncoder().encode('M4A '), u32(0)),
     box('moov', box('mvhd', mvhd), box('trak', box('tkhd', tkhd), box('mdia', box('hdlr', hdlr)))),
+    box('mdat', new Uint8Array([1, 2, 3, 4])),
   );
 }
 
@@ -62,6 +81,13 @@ function baseFakes(
   let idCalls = 0;
   const cleanupExpired = vi.fn<MediaStore['cleanupExpired']>(() =>
     Promise.resolve(ok({ objectKeys: [] as string[] })),
+  );
+  const stageObject = vi.fn<MediaStore['stageObject']>(() => Promise.resolve(ok(undefined)));
+  const markObjectDeleting = vi.fn<MediaStore['markObjectDeleting']>(() =>
+    Promise.resolve(ok(undefined)),
+  );
+  const acknowledgeCleanup = vi.fn<MediaStore['acknowledgeCleanup']>(() =>
+    Promise.resolve(ok(undefined)),
   );
   const lookupUpload = vi.fn<MediaStore['lookupUpload']>(() =>
     Promise.resolve(ok({ state: 'none' as const })),
@@ -76,6 +102,9 @@ function baseFakes(
   );
   const store: MediaStore = {
     cleanupExpired,
+    stageObject,
+    markObjectDeleting,
+    acknowledgeCleanup,
     lookupUpload,
     commitUpload,
     readFile,
@@ -100,7 +129,18 @@ function baseFakes(
     calls,
     store,
     objects,
-    spies: { cleanupExpired, lookupUpload, commitUpload, readFile, put, get, remove },
+    spies: {
+      cleanupExpired,
+      stageObject,
+      markObjectDeleting,
+      acknowledgeCleanup,
+      lookupUpload,
+      commitUpload,
+      readFile,
+      put,
+      get,
+      remove,
+    },
     deps: {
       store,
       objects,
@@ -152,7 +192,7 @@ it('replays an existing upload without writing another object', async () => {
     kind: 'image',
     name: 'photo.png',
     mime: 'image/png',
-    bytes: 24,
+    bytes: png.length,
     hasThumb: false,
     width: 1,
     height: 2,
@@ -175,8 +215,7 @@ it('rejects invalid size, names, cleanup, lookup and media types before storing'
   expect(await upload(fakes, new Uint8Array(MAX_MEDIA_FILE_BYTES + 1))).toStrictEqual(
     err('TOO_LARGE'),
   );
-  const maxBytes = new Uint8Array(MAX_MEDIA_FILE_BYTES);
-  maxBytes.set(png);
+  const maxBytes = completePng(1, 2, MAX_MEDIA_FILE_BYTES - png.length);
   expect(await upload(baseFakes(), maxBytes, 'max.png')).toMatchObject({
     ok: true,
     value: { bytes: MAX_MEDIA_FILE_BYTES },
@@ -220,7 +259,7 @@ it('stores every media kind with its validated metadata and expires the upload',
         kind: 'image',
         name: 'photo.png',
         mime: 'image/png',
-        bytes: 24,
+        bytes: png.length,
         hasThumb: false,
         width: 1,
         height: 2,
@@ -278,6 +317,13 @@ it('stores every media kind with its validated metadata and expires the upload',
       requestDigest: `sha:${JSON.stringify(['op_1', input.name, `bytes:${input.bytes.length}`])}`,
       now,
     });
+    expect(fakes.spies.stageObject).toHaveBeenCalledWith({
+      accountKey,
+      objectKey: `media/${objectId}/original`,
+      expiresAt: expires,
+    });
+    expect(fakes.spies.markObjectDeleting).not.toHaveBeenCalled();
+    expect(fakes.spies.acknowledgeCleanup).not.toHaveBeenCalled();
     const committed = fakes.spies.commitUpload.mock.calls[0]?.[0];
     expect(committed).toMatchObject({
       accountKey,
@@ -318,6 +364,15 @@ it('cleans expired objects and compensates failed or raced commits', async () =>
     `put:media/${objectId}/original`,
     `delete:media/${objectId}/original`,
   ]);
+  expect(commitFails.spies.markObjectDeleting).toHaveBeenCalledWith({
+    accountKey,
+    objectKey: `media/${objectId}/original`,
+    now,
+  });
+  expect(commitFails.spies.acknowledgeCleanup).toHaveBeenCalledWith({
+    accountKey,
+    objectKey: `media/${objectId}/original`,
+  });
 
   const existing: Media = {
     id: mediaId,
@@ -337,6 +392,15 @@ it('cleans expired objects and compensates failed or raced commits', async () =>
     `put:media/${objectId}/original`,
     `delete:media/${objectId}/original`,
   ]);
+  expect(raced.spies.markObjectDeleting).toHaveBeenCalledWith({
+    accountKey,
+    objectKey: `media/${objectId}/original`,
+    now,
+  });
+  expect(raced.spies.acknowledgeCleanup).toHaveBeenCalledWith({
+    accountKey,
+    objectKey: `media/${objectId}/original`,
+  });
 });
 
 it('keeps objects when commit outcome is uncertain and deletes on definitive failure', async () => {
@@ -353,6 +417,8 @@ it('keeps objects when commit outcome is uncertain and deletes on definitive fai
   );
   expect(await upload(fakes, png)).toStrictEqual(err('UNAVAILABLE'));
   expect(fakes.calls).toStrictEqual([`put:media/${objectId}/original`]);
+  expect(fakes.spies.markObjectDeleting).not.toHaveBeenCalled();
+  expect(fakes.spies.acknowledgeCleanup).not.toHaveBeenCalled();
   const rateLimited = baseFakes({
     commitUpload: vi.fn<MediaStore['commitUpload']>(() =>
       Promise.resolve(err<ErrorCode>('RATE_LIMITED')),
@@ -360,6 +426,8 @@ it('keeps objects when commit outcome is uncertain and deletes on definitive fai
   });
   expect(await upload(rateLimited, png)).toStrictEqual(err('RATE_LIMITED'));
   expect(rateLimited.calls).toStrictEqual([`put:media/${objectId}/original`]);
+  expect(rateLimited.spies.markObjectDeleting).not.toHaveBeenCalled();
+  expect(rateLimited.spies.acknowledgeCleanup).not.toHaveBeenCalled();
 });
 
 it('reads owner-scoped media and rejects missing, failed or unavailable thumbnails', async () => {
@@ -410,4 +478,73 @@ it('reads owner-scoped media and rejects missing, failed or unavailable thumbnai
   expect(
     await readMedia(getFails.deps, { accountKey }, { id: 'x', variant: 'original' }),
   ).toStrictEqual(err('UNAVAILABLE'));
+});
+
+it('retries tracked cleanup deletions and only acknowledges confirmed deletes', async () => {
+  let deleteCount = 0;
+  const fakes = baseFakes(
+    {
+      cleanupExpired: vi.fn<MediaStore['cleanupExpired']>(() =>
+        Promise.resolve(ok({ objectKeys: ['old/1'] })),
+      ),
+    },
+    {
+      delete: vi.fn<ObjectStore['delete']>(() => {
+        deleteCount += 1;
+        return Promise.resolve(deleteCount === 1 ? err<ErrorCode>('UNAVAILABLE') : ok(undefined));
+      }),
+    },
+  );
+  expect(await upload(fakes, png)).toMatchObject({ ok: true });
+  expect(fakes.spies.acknowledgeCleanup).not.toHaveBeenCalled();
+  expect(await upload(fakes, png)).toMatchObject({ ok: true });
+  expect(fakes.spies.acknowledgeCleanup).toHaveBeenCalledWith({
+    accountKey,
+    objectKey: 'old/1',
+  });
+});
+
+it('leaves staging tracked until an abandoned object delete is confirmed', async () => {
+  const failedDeleteSpy = vi.fn<ObjectStore['delete']>(() =>
+    Promise.resolve(err<ErrorCode>('UNAVAILABLE')),
+  );
+  const failedDelete = baseFakes(
+    {
+      commitUpload: vi.fn<MediaStore['commitUpload']>(() =>
+        Promise.resolve(err<ErrorCode>('KEY_CONFLICT')),
+      ),
+    },
+    { delete: failedDeleteSpy },
+  );
+  expect(await upload(failedDelete, png)).toStrictEqual(err('KEY_CONFLICT'));
+  expect(failedDelete.spies.markObjectDeleting).toHaveBeenCalledWith({
+    accountKey,
+    objectKey: `media/${objectId}/original`,
+    now,
+  });
+  expect(failedDeleteSpy).toHaveBeenCalledWith(`media/${objectId}/original`);
+  expect(failedDelete.spies.acknowledgeCleanup).not.toHaveBeenCalled();
+
+  const markFails = baseFakes({
+    commitUpload: vi.fn<MediaStore['commitUpload']>(() =>
+      Promise.resolve(err<ErrorCode>('KEY_CONFLICT')),
+    ),
+    markObjectDeleting: vi.fn<MediaStore['markObjectDeleting']>(() =>
+      Promise.resolve(err<ErrorCode>('UNAVAILABLE')),
+    ),
+  });
+  expect(await upload(markFails, png)).toStrictEqual(err('KEY_CONFLICT'));
+  expect(markFails.spies.remove).not.toHaveBeenCalled();
+  expect(markFails.spies.acknowledgeCleanup).not.toHaveBeenCalled();
+});
+
+it('does not write an object when staging or inspection fails', async () => {
+  const stageFails = baseFakes({
+    stageObject: vi.fn<MediaStore['stageObject']>(() =>
+      Promise.resolve(err<ErrorCode>('SESSION_EXPIRED')),
+    ),
+  });
+  expect(await upload(stageFails, png)).toStrictEqual(err('SESSION_EXPIRED'));
+  expect(stageFails.spies.put).not.toHaveBeenCalled();
+  expect(stageFails.spies.commitUpload).not.toHaveBeenCalled();
 });

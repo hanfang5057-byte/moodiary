@@ -79,8 +79,11 @@ export function mediaSpeedAfter(speed: number): number {
   return 1;
 }
 
+const MAX_IMAGE_DISPLAY_HEIGHT = 1600;
+
 export function imageDisplayHeight(width: number, height: number, contentWidth: number): number {
-  return Math.max(80, Math.round((contentWidth * height) / width));
+  const raw = Math.round((contentWidth * height) / width);
+  return Math.max(80, Math.min(MAX_IMAGE_DISPLAY_HEIGHT, raw));
 }
 
 export function videoDisplayHeight(width: number, height: number, contentWidth: number): number {
@@ -284,6 +287,7 @@ export function mediaViewPatch(
 export class MediaController {
   private api: MediaApi | null = null;
   private epoch = 0;
+  private apiGeneration = 0;
   private readonly states = new Map<string, MediaRuntimeState>();
   private readonly files = new Set<string>();
   private readonly pending = new Map<string, Promise<string | null>>();
@@ -299,7 +303,11 @@ export class MediaController {
   }
 
   setApi(api: MediaApi | null): void {
+    if (this.api === api) return;
     this.api = api;
+    this.apiGeneration += 1;
+    this.pending.clear();
+    this.suspendAudio();
   }
 
   setChangeListener(listener: MediaChangeListener | undefined): void {
@@ -334,6 +342,18 @@ export class MediaController {
     }
   }
 
+  private token(): { readonly epoch: number; readonly api: number } {
+    return { epoch: this.epoch, api: this.apiGeneration };
+  }
+
+  private isCurrent(token: { readonly epoch: number; readonly api: number }): boolean {
+    return token.epoch === this.epoch && token.api === this.apiGeneration;
+  }
+
+  private clearPending(mediaId: string, task: Promise<string | null> | undefined): void {
+    if (task !== undefined && this.pending.get(mediaId) === task) this.pending.delete(mediaId);
+  }
+
   private load(media: MediaRef): Promise<string | null> {
     const existing = this.pending.get(media.id);
     if (existing !== undefined) return existing;
@@ -345,6 +365,8 @@ export class MediaController {
       return Promise.resolve(null);
     }
     const epoch = this.epoch;
+    const apiGeneration = this.apiGeneration;
+    const isCurrent = () => epoch === this.epoch && apiGeneration === this.apiGeneration;
     this.update(media.id, { phase: 'loading', error: '' });
     const ref: { task: Promise<string | null> | undefined } = { task: undefined };
     const task = (async (): Promise<string | null> => {
@@ -352,14 +374,15 @@ export class MediaController {
       try {
         result = await api.downloadMedia(media.id, 'original');
       } catch {
-        if (epoch === this.epoch) {
+        if (isCurrent()) {
           this.update(media.id, { phase: 'error', error: '网络暂时不可用，请稍后重试' });
         }
-        if (this.pending.get(media.id) === ref.task) this.pending.delete(media.id);
+        this.clearPending(media.id, ref.task);
         return null;
       }
-      if (epoch !== this.epoch) {
+      if (!isCurrent()) {
         if (result.ok) this.discardFile(result.value.tempFilePath);
+        this.clearPending(media.id, ref.task);
         return null;
       }
       if (!result.ok) {
@@ -368,7 +391,7 @@ export class MediaController {
           phase: unavailable ? 'unavailable' : 'error',
           error: MEDIA_FAILURE_MESSAGES[result.error.code],
         });
-        this.pending.delete(media.id);
+        this.clearPending(media.id, ref.task);
         return null;
       }
       const downloaded = result.value;
@@ -386,7 +409,7 @@ export class MediaController {
       if (!typeMatches || !sizeMatches) {
         this.discardFile(downloaded.tempFilePath);
         this.update(media.id, { phase: 'error', error: '文件校验失败，请重试' });
-        this.pending.delete(media.id);
+        this.clearPending(media.id, ref.task);
         return null;
       }
       this.files.add(downloaded.tempFilePath);
@@ -395,7 +418,7 @@ export class MediaController {
         src: downloaded.tempFilePath,
         error: '',
       });
-      this.pending.delete(media.id);
+      this.clearPending(media.id, ref.task);
       return downloaded.tempFilePath;
     })();
     ref.task = task;
@@ -419,10 +442,12 @@ export class MediaController {
   }
 
   async preview(mediaList: readonly MediaRef[], selectedId: string): Promise<void> {
+    if (this.api === null) return;
     const candidates = mediaList.filter(
       (media): media is MediaRef & { readonly kind: 'image' | 'video' } =>
         media.kind === 'image' || media.kind === 'video',
     );
+    const token = this.token();
     const ready: Array<{
       readonly id: string;
       readonly url: string;
@@ -430,12 +455,13 @@ export class MediaController {
     }> = [];
     for (const media of candidates) {
       const url = await this.load(media);
+      if (!this.isCurrent(token)) return;
       if (url !== null) {
         ready.push({ id: media.id, url, type: media.kind });
       }
     }
     const current = ready.findIndex((item) => item.id === selectedId);
-    if (current < 0) return;
+    if (current < 0 || !this.isCurrent(token)) return;
     await wx.previewMedia({
       sources: ready.map((item) => ({ url: item.url, type: item.type })),
       current,
@@ -443,94 +469,93 @@ export class MediaController {
   }
 
   async openFile(media: MediaRef): Promise<void> {
+    if (this.api === null) return;
+    const token = this.token();
     const path = await this.load(media);
-    if (path === null) return;
+    if (path === null || !this.isCurrent(token)) return;
     wx.openDocument({
       filePath: path,
       fileType: 'pdf',
       showMenu: true,
       fail: () => {
+        if (!this.isCurrent(token)) return;
         this.update(media.id, { error: '无法打开该文件' });
       },
     });
   }
 
-  private ensureAudio(): WechatMiniprogram.InnerAudioContext {
-    if (this.audio !== null) return this.audio;
+  private createAudio(mediaId: string): WechatMiniprogram.InnerAudioContext {
     const context = wx.createInnerAudioContext();
     context.autoplay = false;
+    const current = () => this.audio === context && this.audioId === mediaId;
     context.onTimeUpdate(() => {
-      const id = this.audioId;
-      if (id === null) return;
-      this.update(id, {
+      if (!current()) return;
+      this.update(mediaId, {
         currentMs: Math.round(context.currentTime * 1000),
         playing: !context.paused,
       });
     });
     context.onCanplay(() => {
-      const id = this.audioId;
-      if (id === null) return;
+      if (!current()) return;
       const durationMs = Math.round(context.duration * 1000);
-      if (durationMs > 0) this.update(id, { durationMs });
+      if (durationMs > 0) this.update(mediaId, { durationMs });
     });
     context.onEnded(() => {
-      const id = this.audioId;
-      if (id === null) return;
-      this.update(id, { playing: false, currentMs: 0 });
+      if (!current()) return;
+      this.update(mediaId, { playing: false, currentMs: 0 });
     });
     context.onError(() => {
-      const id = this.audioId;
-      if (id === null) return;
-      this.update(id, {
+      if (!current()) return;
+      this.update(mediaId, {
         playing: false,
         phase: 'error',
         error: '音频播放失败，请重试',
       });
     });
     context.onPlay(() => {
-      const id = this.audioId;
-      if (id === null) return;
-      this.update(id, { playing: true });
+      if (!current()) return;
+      this.update(mediaId, { playing: true });
     });
     context.onPause(() => {
-      const id = this.audioId;
-      if (id === null) return;
-      this.update(id, { playing: false });
+      if (!current()) return;
+      this.update(mediaId, { playing: false });
     });
     this.audio = context;
+    this.audioId = mediaId;
     return context;
   }
 
   private stopCurrentAudio(): void {
     const context = this.audio;
     const id = this.audioId;
+    this.audio = null;
     this.audioId = null;
-    if (context !== null) context.stop();
+    if (context !== null) {
+      context.stop();
+      context.destroy();
+    }
     if (id !== null) this.update(id, { playing: false, currentMs: 0 });
   }
 
   suspendAudio(): void {
     this.audioRequest += 1;
     this.stopCurrentAudio();
-    if (this.audio !== null) {
-      this.audio.destroy();
-      this.audio = null;
-    }
   }
 
   async toggleAudio(media: MediaRef): Promise<void> {
-    if (this.audioId === media.id) {
-      const context = this.ensureAudio();
-      if (this.stateOf(media.id).playing) context.pause();
-      else context.play();
+    if (this.api === null) return;
+    if (this.audioId === media.id && this.audio !== null) {
+      if (this.stateOf(media.id).playing) this.audio.pause();
+      else this.audio.play();
       return;
     }
+    this.audioRequest += 1;
+    const request = this.audioRequest;
+    const token = this.token();
     this.stopCurrentAudio();
-    const request = ++this.audioRequest;
     const path = await this.load(media);
-    if (path === null || request !== this.audioRequest) return;
-    const context = this.ensureAudio();
-    this.audioId = media.id;
+    if (path === null || request !== this.audioRequest || !this.isCurrent(token)) return;
+    const context = this.createAudio(media.id);
     this.speed = 1;
     context.playbackRate = 1;
     context.src = path;
@@ -539,16 +564,16 @@ export class MediaController {
   }
 
   seekAudio(mediaId: string, seconds: number): void {
-    if (this.audioId !== mediaId) return;
-    const context = this.ensureAudio();
+    if (this.audioId !== mediaId || this.audio === null) return;
+    const context = this.audio;
     const target = Math.max(0, seconds);
     context.seek(target);
     this.update(mediaId, { currentMs: Math.round(target * 1000) });
   }
 
   cycleSpeed(mediaId: string): void {
-    if (this.audioId !== mediaId) return;
-    const context = this.ensureAudio();
+    if (this.audioId !== mediaId || this.audio === null) return;
+    const context = this.audio;
     const next = mediaSpeedAfter(this.speed);
     this.speed = next;
     context.playbackRate = next;
@@ -579,9 +604,10 @@ export function observeNearbyMedia(onVisible: (entryId: string) => void): MediaV
   if (typeof wx === 'undefined' || typeof wx.createIntersectionObserver !== 'function') {
     return NOOP_MEDIA_OBSERVER;
   }
-  const observer = wx.createIntersectionObserver();
+  const observer = wx.createIntersectionObserver({ observeAll: true });
   observer.relativeToViewport({ top: 200, bottom: 200 });
   observer.observe('.entry', (result) => {
+    if (typeof result.intersectionRatio === 'number' && result.intersectionRatio <= 0) return;
     if (!result.id.startsWith('entry-')) return;
     const entryId = result.id.slice(6);
     if (entryId.length === 0) return;

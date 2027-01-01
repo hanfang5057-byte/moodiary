@@ -1,6 +1,8 @@
 import { expect, it } from 'vite-plus/test';
 import fixtures from '../fixtures/p1.json' with { type: 'json' };
 import { errorResponseSchema } from '../errors.js';
+import { MAX_MEDIA_DIMENSION, MAX_MEDIA_DURATION_MS } from '../limits.js';
+import { imageMediaSchema, mediaVariantSchema, videoMediaSchema } from './media.js';
 import { accountResponseSchema, sessionRequestSchema, sessionResponseSchema } from './identity.js';
 import {
   appendEntryRequestSchema,
@@ -235,4 +237,52 @@ it('trims and bounds search queries and enforces read request constraints', () =
   expect(monthResponseSchema.safeParse({ days: [{ day: '2026-12-26', count: 0 }] }).success).toBe(
     false,
   );
+});
+
+it('bounds media dimensions, pixel budget, duration and variants', () => {
+  const common = {
+    id: 'm_1',
+    name: 'file',
+    mime: 'image/png',
+    bytes: 1,
+    hasThumb: false,
+  };
+  expect(mediaVariantSchema.safeParse('').success).toBe(false);
+  expect(mediaVariantSchema.safeParse('thumb').success).toBe(true);
+  const exactPixels = { ...common, kind: 'image', width: 10_000, height: 10_000 };
+  expect(imageMediaSchema.safeParse(exactPixels).success).toBe(true);
+  const overPixels = imageMediaSchema.safeParse({
+    ...common,
+    kind: 'image',
+    width: 10_000,
+    height: 10_001,
+  });
+  expect(overPixels.success).toBe(false);
+  expect(issueMessage(overPixels)).toBe('invalid pixel budget');
+  expect(
+    imageMediaSchema.safeParse({
+      ...common,
+      kind: 'image',
+      width: MAX_MEDIA_DIMENSION + 1,
+      height: 1,
+    }).success,
+  ).toBe(false);
+  expect(
+    videoMediaSchema.safeParse({
+      ...common,
+      kind: 'video',
+      width: 10_000,
+      height: 10_000,
+      durationMs: MAX_MEDIA_DURATION_MS,
+    }).success,
+  ).toBe(true);
+  expect(
+    videoMediaSchema.safeParse({
+      ...common,
+      kind: 'video',
+      width: 1,
+      height: 1,
+      durationMs: MAX_MEDIA_DURATION_MS + 1,
+    }).success,
+  ).toBe(false);
 });

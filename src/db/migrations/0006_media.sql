@@ -2,6 +2,21 @@
 -- account-scoped file lookup. The media table already carries the metadata and
 -- binding constraints introduced with the P1 schema.
 
+CREATE TABLE IF NOT EXISTS public.media_cleanup (
+  owner uuid NOT NULL REFERENCES public.accounts(id) ON DELETE CASCADE,
+  object_key text NOT NULL,
+  state text NOT NULL CHECK (state IN ('staging', 'deleting')),
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (owner, object_key)
+);
+
+CREATE INDEX IF NOT EXISTS media_cleanup_owner_state_idx
+  ON public.media_cleanup (owner, state);
+
+ALTER TABLE public.media_cleanup ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.media_cleanup FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE OR REPLACE FUNCTION public.p2_helper_media_insert(
   p_media_id uuid,
   p_owner uuid,
@@ -192,6 +207,21 @@ BEGIN
     END IF;
     RETURN jsonb_build_object('created', false, 'media', v_response);
   END LOOP;
+  v_live := false;
+  FOR r IN
+    SELECT mc.state, mc.expires_at
+    FROM public.media_cleanup mc
+    WHERE mc.owner = p_account_id
+      AND mc.object_key = p_object_key
+    FOR UPDATE
+  LOOP
+    IF r.state = 'staging' AND r.expires_at > p_now THEN
+      v_live := true;
+    END IF;
+  END LOOP;
+  IF NOT v_live THEN
+    RAISE EXCEPTION 'EXPIRED';
+  END IF;
   PERFORM public.p2_helper_media_insert(
     p_media_id,
     p_account_id,
@@ -207,6 +237,9 @@ BEGIN
     p_duration_ms,
     p_expires_at
   );
+  DELETE FROM public.media_cleanup
+  WHERE owner = p_account_id
+    AND object_key = p_object_key;
   v_response := jsonb_strip_nulls(
     jsonb_build_object(
       'id', p_media_id::text,
@@ -286,10 +319,121 @@ BEGIN
   LOOP
     v_key := public.p2_helper_media_delete(m.id);
     IF v_key IS NOT NULL THEN
-      v_keys := v_keys || to_jsonb(v_key);
+      INSERT INTO public.media_cleanup (owner, object_key, state, expires_at)
+      VALUES (p_account_id, v_key, 'deleting', p_now)
+      ON CONFLICT (owner, object_key) DO NOTHING;
     END IF;
   END LOOP;
+  FOR r IN
+    SELECT mc.object_key
+    FROM public.media_cleanup mc
+    WHERE mc.owner = p_account_id
+      AND mc.state = 'staging'
+      AND mc.expires_at <= p_now
+  LOOP
+    UPDATE public.media_cleanup
+    SET state = 'deleting', expires_at = p_now
+    WHERE owner = p_account_id
+      AND object_key = r.object_key;
+  END LOOP;
+  FOR r IN
+    SELECT mc.object_key
+    FROM public.media_cleanup mc
+    WHERE mc.owner = p_account_id
+      AND mc.state = 'deleting'
+    ORDER BY mc.created_at, mc.object_key
+  LOOP
+    v_keys := v_keys || to_jsonb(r.object_key);
+  END LOOP;
   RETURN v_keys;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.p2_media_stage_object(
+  p_account_id uuid,
+  p_object_key text,
+  p_expires_at timestamptz
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  r record;
+  v_found boolean := false;
+BEGIN
+  FOR r IN
+    SELECT a.id FROM public.accounts a WHERE a.id = p_account_id FOR UPDATE
+  LOOP
+    v_found := true;
+  END LOOP;
+  IF NOT v_found THEN
+    RAISE EXCEPTION 'SESSION_EXPIRED';
+  END IF;
+  INSERT INTO public.media_cleanup (owner, object_key, state, expires_at)
+  VALUES (p_account_id, p_object_key, 'staging', p_expires_at)
+  ON CONFLICT (owner, object_key) DO NOTHING;
+  RETURN true;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.p2_media_cleanup_mark(
+  p_account_id uuid,
+  p_object_key text,
+  p_now timestamptz
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  r record;
+  v_found boolean := false;
+BEGIN
+  FOR r IN
+    SELECT a.id FROM public.accounts a WHERE a.id = p_account_id FOR UPDATE
+  LOOP
+    v_found := true;
+  END LOOP;
+  IF NOT v_found THEN
+    RAISE EXCEPTION 'SESSION_EXPIRED';
+  END IF;
+  UPDATE public.media_cleanup
+  SET state = 'deleting', expires_at = p_now
+  WHERE owner = p_account_id
+    AND object_key = p_object_key;
+  RETURN true;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.p2_media_cleanup_ack(
+  p_account_id uuid,
+  p_object_key text
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  r record;
+  v_found boolean := false;
+BEGIN
+  FOR r IN
+    SELECT a.id FROM public.accounts a WHERE a.id = p_account_id FOR UPDATE
+  LOOP
+    v_found := true;
+  END LOOP;
+  IF NOT v_found THEN
+    RAISE EXCEPTION 'SESSION_EXPIRED';
+  END IF;
+  DELETE FROM public.media_cleanup
+  WHERE owner = p_account_id
+    AND object_key = p_object_key
+    AND state = 'deleting';
+  RETURN true;
 END;
 $function$;
 
@@ -304,3 +448,10 @@ GRANT EXECUTE ON FUNCTION public.p2_media_upload_lookup(uuid, text, text, timest
 GRANT EXECUTE ON FUNCTION public.p2_media_upload_commit(uuid, text, text, uuid, text, text, text, text, text, bigint, boolean, integer, integer, bigint, timestamptz, timestamptz) TO service_role;
 GRANT EXECUTE ON FUNCTION public.p2_media_read_target(uuid, uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.p2_media_cleanup(uuid, timestamptz) TO service_role;
+
+REVOKE ALL ON FUNCTION public.p2_media_stage_object(uuid, text, timestamptz) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.p2_media_cleanup_mark(uuid, text, timestamptz) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.p2_media_cleanup_ack(uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.p2_media_stage_object(uuid, text, timestamptz) TO service_role;
+GRANT EXECUTE ON FUNCTION public.p2_media_cleanup_mark(uuid, text, timestamptz) TO service_role;
+GRANT EXECUTE ON FUNCTION public.p2_media_cleanup_ack(uuid, text) TO service_role;

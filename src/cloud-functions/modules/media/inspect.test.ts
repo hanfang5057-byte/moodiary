@@ -34,22 +34,33 @@ function jpeg(width: number, height: number): Uint8Array {
   view.setUint16(5, height);
   view.setUint16(7, width);
   sof[9] = 3;
+  const sos = Uint8Array.from([0xff, 0xda, 0x00, 0x08, 1, 1, 0, 0, 0x3f, 0]);
   return concat(
     Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00]),
     sof,
+    sos,
+    Uint8Array.from([0x12, 0x34]),
     Uint8Array.from([0xff, 0xd9]),
   );
 }
 
+function pngChunk(type: string, body: Uint8Array): Uint8Array {
+  return concat(u32(body.length), ascii(type), body, u32(0));
+}
+
 function png(width: number, height: number): Uint8Array {
-  const bytes = new Uint8Array(24);
-  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const view = new DataView(bytes.buffer);
-  view.setUint32(8, 13);
-  bytes.set(ascii('IHDR'), 12);
-  view.setUint32(16, width);
-  view.setUint32(20, height);
-  return bytes;
+  const header = new Uint8Array(13);
+  const view = new DataView(header.buffer);
+  view.setUint32(0, width);
+  view.setUint32(4, height);
+  header[8] = 8;
+  header[9] = 6;
+  return concat(
+    Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', header),
+    pngChunk('IDAT', Uint8Array.from([1])),
+    pngChunk('IEND', new Uint8Array()),
+  );
 }
 
 function handler(kind: string, payloadLength = 12): Uint8Array {
@@ -63,6 +74,7 @@ interface Mp4Options {
   readonly version?: 0 | 1 | 2;
   readonly timescale?: number;
   readonly duration?: number;
+  readonly durationHigh?: number;
   readonly mvhdLength?: number;
   readonly handlers?: readonly string[];
   readonly tkhdVersion?: 0 | 1 | 2;
@@ -85,6 +97,7 @@ function mvhd(options: Mp4Options): Uint8Array {
   const duration = options.duration ?? 5000;
   if (version === 1 && length >= 32) {
     view.setUint32(20, timescale);
+    view.setUint32(24, options.durationHigh ?? 0);
     view.setUint32(28, duration);
   } else if (version !== 1 && length >= 20) {
     view.setUint32(12, timescale);
@@ -123,7 +136,7 @@ function mp4(options: Mp4Options = {}): Uint8Array {
   });
   const moov = box('moov', mvhd(options), ...tracks);
   const ftyp = box('ftyp', ascii(options.brand ?? 'isom'), u32(0));
-  return concat(ftyp, moov);
+  return concat(ftyp, moov, box('mdat', Uint8Array.from([1, 2, 3, 4])));
 }
 
 it('inspects JPEG and PNG dimensions from real headers', () => {
@@ -279,8 +292,14 @@ it('rejects malformed MP4 boxes, missing tracks and unsupported brands', () => {
     ok: false,
     error: 'INVALID_INPUT',
   });
-  const zeroSizeMoov = concat(ftyp, u32(0), mp4().subarray(ftyp.length + 4));
-  expect(inspectMedia(zeroSizeMoov)).toMatchObject({ ok: true });
+  const zeroSizeMdat = concat(
+    ftyp,
+    box('moov', mvhd({}), box('trak', tkhd({}), box('mdia', handler('vide')))),
+    u32(0),
+    ascii('mdat'),
+    u32(0),
+  );
+  expect(inspectMedia(zeroSizeMdat)).toMatchObject({ ok: true });
   expect(inspectMedia(concat(ftyp, box('free')))).toStrictEqual({
     ok: false,
     error: 'INVALID_INPUT',
@@ -364,4 +383,192 @@ it('rejects malformed MP4 boxes, missing tracks and unsupported brands', () => {
   });
   expect(inspectMedia(mp4({ width: 0 }))).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
   expect(inspectMedia(mp4({ height: 0 }))).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+});
+
+it('rejects truncated containers and extreme metadata before any write', () => {
+  const ftyp = box('ftyp', ascii('isom'), u32(0));
+  const validJpeg = jpeg(10, 20);
+  expect(inspectMedia(validJpeg.subarray(0, validJpeg.length - 1))).toStrictEqual({
+    ok: false,
+    error: 'INVALID_INPUT',
+  });
+  const validPng = png(10, 20);
+  expect(inspectMedia(validPng.subarray(0, validPng.length - 1))).toStrictEqual({
+    ok: false,
+    error: 'INVALID_INPUT',
+  });
+  const validMp4 = mp4();
+  expect(inspectMedia(validMp4.subarray(0, validMp4.length - 1))).toStrictEqual({
+    ok: false,
+    error: 'INVALID_INPUT',
+  });
+  expect(
+    inspectMedia(
+      concat(ftyp, box('moov', mvhd({}), box('trak', tkhd({}), box('mdia', handler('vide'))))),
+    ),
+  ).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+  expect(inspectMedia(png(20_000, 1))).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+  expect(inspectMedia(png(12_000, 12_000))).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+  expect(inspectMedia(jpeg(20_000, 1))).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+  expect(inspectMedia(jpeg(16_000, 10_000))).toStrictEqual({
+    ok: false,
+    error: 'INVALID_INPUT',
+  });
+  expect(inspectMedia(mp4({ width: 20_000, height: 1 }))).toStrictEqual({
+    ok: false,
+    error: 'INVALID_INPUT',
+  });
+  expect(inspectMedia(mp4({ width: 16_000, height: 10_000 }))).toStrictEqual({
+    ok: false,
+    error: 'INVALID_INPUT',
+  });
+  expect(
+    inspectMedia(mp4({ version: 1, timescale: 1000, duration: 0, durationHigh: 1 })),
+  ).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+  expect(
+    inspectMedia(mp4({ version: 1, timescale: 1000, duration: 2500, durationHigh: 0 })),
+  ).toMatchObject({ ok: true, value: { durationMs: 2500 } });
+});
+
+it('walks standalone markers, stuffed scans and multiple JPEG scans', () => {
+  const valid = jpeg(10, 20);
+  const withStandalone = concat(
+    valid.subarray(0, 2),
+    Uint8Array.from([0xff, 0x01]),
+    valid.subarray(2),
+  );
+  expect(inspectMedia(withStandalone)).toMatchObject({ ok: true });
+  const duplicateSof = concat(valid.subarray(0, 27), valid.subarray(8, 27), valid.subarray(27));
+  expect(inspectMedia(duplicateSof)).toMatchObject({ ok: true });
+  const sosBeforeSof = concat(
+    Uint8Array.from([0xff, 0xd8]),
+    valid.subarray(27, 37),
+    Uint8Array.from([0x12, 0x34, 0xff, 0xd9]),
+  );
+  expect(inspectMedia(sosBeforeSof)).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+  const eoiBeforeSof = Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]);
+  expect(inspectMedia(eoiBeforeSof)).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+  const stuffed = concat(
+    valid.subarray(0, 37),
+    Uint8Array.from([0x12, 0xff, 0x00, 0xff, 0xd0, 0x34]),
+    valid.subarray(39),
+  );
+  expect(inspectMedia(stuffed)).toMatchObject({ ok: true });
+  const filled = concat(
+    valid.subarray(0, 37),
+    Uint8Array.from([0x12, 0xff, 0xff]),
+    valid.subarray(39),
+  );
+  expect(inspectMedia(filled)).toMatchObject({ ok: true });
+  const multiScan = concat(
+    valid.subarray(0, 37),
+    Uint8Array.from([0x12]),
+    valid.subarray(27, 37),
+    Uint8Array.from([0x34]),
+    valid.subarray(39),
+  );
+  expect(inspectMedia(multiScan)).toMatchObject({ ok: true });
+  const emptyScan = concat(valid.subarray(0, 37), Uint8Array.from([0xff, 0xd9]));
+  expect(inspectMedia(emptyScan)).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+  const noMarkerAfterScan = concat(valid.subarray(0, 37), Uint8Array.from([0x12, 0x34]));
+  expect(inspectMedia(noMarkerAfterScan)).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+});
+
+it('validates PNG chunk order, header fields and trailing bytes', () => {
+  const signature = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const valid = png(1, 1);
+  const ihdr = valid.subarray(8, 33);
+  const idat = valid.subarray(33, 46);
+  const iend = valid.subarray(46);
+  const invalidColor = valid.slice();
+  invalidColor[25] = 1;
+  expect(inspectMedia(invalidColor)).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+  const invalidCompression = valid.slice();
+  invalidCompression[26] = 1;
+  expect(inspectMedia(invalidCompression)).toStrictEqual({
+    ok: false,
+    error: 'INVALID_INPUT',
+  });
+  expect(inspectMedia(signature)).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+  expect(
+    inspectMedia(concat(signature, u32(12), ascii('IHDR'), new Uint8Array(12), u32(0))),
+  ).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+  expect(inspectMedia(concat(signature, ihdr, ihdr, idat, iend))).toStrictEqual({
+    ok: false,
+    error: 'INVALID_INPUT',
+  });
+  expect(
+    inspectMedia(
+      concat(
+        signature,
+        ihdr,
+        pngChunk('IDAT', new Uint8Array()),
+        pngChunk('IEND', new Uint8Array()),
+      ),
+    ),
+  ).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+  expect(
+    inspectMedia(concat(signature, ihdr, idat, pngChunk('IEND', Uint8Array.from([1])))),
+  ).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+  expect(inspectMedia(concat(valid, Uint8Array.from([0])))).toStrictEqual({
+    ok: false,
+    error: 'INVALID_INPUT',
+  });
+  const ancillary = concat(signature, ihdr, pngChunk('tEXt', Uint8Array.from([1])), idat, iend);
+  expect(inspectMedia(ancillary)).toMatchObject({ ok: true });
+});
+
+it('rejects malformed MP4 box structures and incomplete metadata', () => {
+  const ftyp = box('ftyp', ascii('isom'), u32(0));
+  const mdat = box('mdat', Uint8Array.from([1, 2, 3, 4]));
+  const validMoov = box('moov', mvhd({}), box('trak', tkhd({}), box('mdia', handler('vide'))));
+  expect(inspectMedia(concat(ftyp, u32(1), ascii('mdat'), u32(0x20_0000), u32(0)))).toStrictEqual({
+    ok: false,
+    error: 'INVALID_INPUT',
+  });
+  expect(
+    inspectMedia(
+      concat(
+        ftyp,
+        box('moov', mvhd({}), box('trak', tkhd({}), box('mdia', u32(4), ascii('xxxx')))),
+        mdat,
+      ),
+    ),
+  ).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+  expect(
+    inspectMedia(concat(ftyp, box('moov', mvhd({}), u32(1), ascii('free')), mdat)),
+  ).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+  expect(inspectMedia(concat(ftyp, box('moov', mvhd({}), u32(0)), mdat))).toStrictEqual({
+    ok: false,
+    error: 'INVALID_INPUT',
+  });
+  expect(
+    inspectMedia(
+      concat(
+        ftyp,
+        box('moov', box('mvhd'), box('trak', tkhd({}), box('mdia', handler('vide')))),
+        mdat,
+      ),
+    ),
+  ).toStrictEqual({ ok: false, error: 'INVALID_INPUT' });
+  expect(inspectMedia(mp4({ version: 1, mvhdLength: 28 }))).toStrictEqual({
+    ok: false,
+    error: 'INVALID_INPUT',
+  });
+  expect(inspectMedia(mp4({ version: 2 }))).toStrictEqual({
+    ok: false,
+    error: 'INVALID_INPUT',
+  });
+  expect(inspectMedia(mp4({ mvhdLength: 16 }))).toStrictEqual({
+    ok: false,
+    error: 'INVALID_INPUT',
+  });
+  expect(inspectMedia(concat(box('ftyp', ascii('isom')), validMoov, mdat))).toStrictEqual({
+    ok: false,
+    error: 'INVALID_INPUT',
+  });
+  expect(inspectMedia(concat(mp4(), Uint8Array.from([0, 0, 0, 0])))).toStrictEqual({
+    ok: false,
+    error: 'INVALID_INPUT',
+  });
 });

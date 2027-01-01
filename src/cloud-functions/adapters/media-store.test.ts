@@ -208,3 +208,64 @@ it('reads only bound target files and rejects invalid or missing ids', async () 
     await createMediaStore(malformed.api).readFile({ accountKey: 'acc', mediaId: id }),
   ).toStrictEqual(err('UNAVAILABLE'));
 });
+
+it('stages objects and acknowledges tracked cleanup commands', async () => {
+  const staged = fakeApi(ok(true));
+  expect(
+    await createMediaStore(staged.api).stageObject({
+      accountKey: 'acc',
+      objectKey: 'media/x/original',
+      expiresAt: 'exp',
+    }),
+  ).toStrictEqual(ok(undefined));
+  expect(staged.calls).toStrictEqual([
+    {
+      name: 'p2_media_stage_object',
+      args: { p_account_id: 'acc', p_object_key: 'media/x/original', p_expires_at: 'exp' },
+    },
+  ]);
+  const refused = fakeApi(ok(false));
+  expect(
+    await createMediaStore(refused.api).stageObject({
+      accountKey: 'acc',
+      objectKey: 'key',
+      expiresAt: 'exp',
+    }),
+  ).toStrictEqual(err('UNAVAILABLE'));
+
+  const marked = fakeApi(ok(true));
+  expect(
+    await createMediaStore(marked.api).markObjectDeleting({
+      accountKey: 'acc',
+      objectKey: 'key',
+      now: 'now',
+    }),
+  ).toStrictEqual(ok(undefined));
+  expect(marked.calls).toStrictEqual([
+    {
+      name: 'p2_media_cleanup_mark',
+      args: { p_account_id: 'acc', p_object_key: 'key', p_now: 'now' },
+    },
+  ]);
+  const acknowledged = fakeApi(ok(true));
+  expect(
+    await createMediaStore(acknowledged.api).acknowledgeCleanup({
+      accountKey: 'acc',
+      objectKey: 'key',
+    }),
+  ).toStrictEqual(ok(undefined));
+  expect(acknowledged.calls).toStrictEqual([
+    {
+      name: 'p2_media_cleanup_ack',
+      args: { p_account_id: 'acc', p_object_key: 'key' },
+    },
+  ]);
+  const failure = fakeApi(err('SESSION_EXPIRED'));
+  expect(
+    await createMediaStore(failure.api).stageObject({
+      accountKey: 'acc',
+      objectKey: 'key',
+      expiresAt: 'exp',
+    }),
+  ).toStrictEqual(err('SESSION_EXPIRED'));
+});

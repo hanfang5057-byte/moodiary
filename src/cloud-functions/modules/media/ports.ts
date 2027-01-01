@@ -31,6 +31,20 @@ export interface MediaStore {
     readonly accountKey: string;
     readonly now: string;
   }): Promise<Result<{ readonly objectKeys: readonly string[] }, ErrorCode>>;
+  stageObject(input: {
+    readonly accountKey: string;
+    readonly objectKey: string;
+    readonly expiresAt: string;
+  }): Promise<Result<void, ErrorCode>>;
+  markObjectDeleting(input: {
+    readonly accountKey: string;
+    readonly objectKey: string;
+    readonly now: string;
+  }): Promise<Result<void, ErrorCode>>;
+  acknowledgeCleanup(input: {
+    readonly accountKey: string;
+    readonly objectKey: string;
+  }): Promise<Result<void, ErrorCode>>;
   lookupUpload(input: {
     readonly accountKey: string;
     readonly uploadKey: string;
