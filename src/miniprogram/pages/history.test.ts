@@ -3,7 +3,15 @@ import { page as calendar } from './memories/index.js';
 import { page as detail } from './detail/index.js';
 import { page as search } from './search/index.js';
 import { page as account } from './account/index.js';
-import { connect, grid, highlight, readerPageState, shift } from '../reader/history.js';
+import {
+  connect,
+  grid,
+  highlight,
+  readerPageState,
+  searchCaption,
+  shift,
+} from '../reader/history.js';
+import { readerTextStyle } from '../reader/preferences.js';
 import { ok, err } from '../../shared/result.js';
 
 type Kind = 'account' | 'month' | 'day' | 'search';
@@ -164,6 +172,7 @@ afterEach(() => {
 it('uses Monday-first UTC dates, case-sensitive literal highlights and per-page state', () => {
   expect(grid('2024-02', [])).toHaveLength(32);
   expect(shift('2026-12', 1)).toBe('2027-01');
+  expect(searchCaption('2026-12-24')).toBe('2026 年 12 月 24 日 · 星期四');
   expect(
     highlight('a.*A.*', 'a.*')
       .filter((p) => p.hit)
@@ -259,10 +268,28 @@ it('reads account, clears stale overview on failure and ignores superseded respo
   expect(p.data).toMatchObject({ name: '快速账户', count: 5 });
 });
 
+it('shows the saved reader font on the account page', async () => {
+  vi.stubGlobal('wx', {
+    getStorageSync(key: string) {
+      return key === 'little-days.reader-preferences.acc-a'
+        ? { font: 'xlarge', showLines: false }
+        : '';
+    },
+  });
+  const p = mount(account);
+  await p.onShow();
+  expect(p.data.fontLabel).toBe('特大字号');
+});
+
 it('keeps calendar selection, marks and previews across navigation and midnight', async () => {
   const p = await openCalendar();
   expect(client(0).token).toBe('t');
-  expect(p.data).toMatchObject({ day, caption: '12月24日 · 星期四', text: entry.text, count: 1 });
+  expect(p.data).toMatchObject({
+    day,
+    caption: '12 月 24 日 · 星期四',
+    text: entry.text,
+    count: 1,
+  });
   expect(p.data.cells.filter((c) => c.marked)).toEqual([{ day, number: 24, marked: true }]);
   const dayCalls = client(0).readDay.mock.calls.length;
   await p.onNext();
@@ -573,6 +600,18 @@ it('rejects invalid routes and loads calendar details without a search anchor', 
   expect(p.data.view.entries).toEqual([entry]);
   expect(p.data.target).toBe('');
   expect(client(0).readDay).toHaveBeenCalledWith({ day, anchorId: undefined });
+});
+
+it('applies stored reader preferences when reading a detail page', async () => {
+  vi.stubGlobal('wx', {
+    getStorageSync(key: string) {
+      return key === 'little-days.reader-preferences.acc-a'
+        ? { font: 'large', showLines: false }
+        : '';
+    },
+  });
+  const p = await openDetail();
+  expect(p.data.textStyle).toBe(readerTextStyle({ font: 'large', showLines: false }));
 });
 
 it('locates the search hit and retries the failed direction before continuing', async () => {

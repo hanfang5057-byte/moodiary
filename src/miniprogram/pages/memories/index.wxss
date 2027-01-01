@@ -29,7 +29,7 @@
   font-size: 16px;
 }
 .week {
-  color: #68726c;
+  color: #68746d;
   font-size: 14px;
   height: 36px;
 }
@@ -43,15 +43,15 @@
   box-sizing: border-box;
 }
 .today {
-  border: 1px solid #38875f;
+  border: 1px solid #60a37f;
   color: #287951;
 }
 .selected {
-  background: #327d57;
+  background: #337858;
   color: white;
 }
 .dim {
-  opacity: 0.25;
+  color: #7f8b84;
 }
 .dot {
   position: absolute;
@@ -67,19 +67,50 @@
 }
 .summary {
   justify-content: space-between;
+  align-items: baseline;
   font-size: 17px;
   font-weight: 600;
   margin: 20px 0;
 }
+.summary-date {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+}
+.summary-day {
+  font-size: 17px;
+  font-weight: 600;
+}
+.summary-weekday {
+  margin-left: 10px;
+  font-size: 14px;
+  font-weight: 400;
+  color: #68746d;
+}
 .count {
   font-size: 14px;
-  color: #38875f;
+  font-weight: 400;
+  color: #306f54;
 }
 .excerpt {
   max-height: 58px;
   overflow: hidden;
 }
 .center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   text-align: center;
   margin-top: 28px;
+}
+.center .action {
+  margin: 34px 0 0;
+}
+.empty-message {
+  font-size: 16px;
+  line-height: 22px;
+  color: #66746c;
+}
+.paper .time {
+  color: #306f54;
 }

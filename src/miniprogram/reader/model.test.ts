@@ -175,8 +175,8 @@ it('clears private entries when the session expires', () => {
 });
 
 it('formats the day header and switches the navigation title after scrolling', () => {
-  expect(formatDayHeading('2026-12-28')).toBe('12月28日');
+  expect(formatDayHeading('2026-12-28')).toBe('12 月 28 日');
   expect(formatDayHeading('bad')).toBe('bad');
   expect(todayNavigationTitle('2026-12-28', false)).toBe('今天');
-  expect(todayNavigationTitle('2026-12-28', true)).toBe('12月28日');
+  expect(todayNavigationTitle('2026-12-28', true)).toBe('12 月 28 日');
 });

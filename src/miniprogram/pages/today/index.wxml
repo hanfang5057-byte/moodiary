@@ -22,13 +22,13 @@
     >
 <view class="page-top">
  <template is="header" data="{{label,today:true,hideRings:true}}"/></view>
-<view wx:if="{{view.pageError || view.changeError}}" class="link" bindtap="onRetry">{{view.pageError || view.changeError}} 重试</view>
 <view wx:if="{{view.phase!=='ready'}}" class="placeholder">
  <template wx:if="{{view.phase === 'loading'}}" is="loading"/>
- <view wx:elif="{{view.phase === 'empty'}}" class="state" bindtap="onRetry">
+ <view wx:elif="{{view.phase === 'empty'}}" class="state">
   <image src="/assets/boat.png" style="width:166px;height:107px"/>
   <view class="heading">今天还没有记录</view>
   <view class="message">告诉小微今天发生了什么，</view><view class="message">记下的日常就会出现在这里。</view>
+  <navigator class="empty-link" url="/pages/info/index?type=guide">看看怎么记录 ›</navigator>
  </view>
  <template wx:elif="{{view.phase !== 'ready'}}" is="error" data="{{title:'日记加载失败',message:view.message}}"/>
  </view>
@@ -37,12 +37,15 @@
   <view wx:for="{{entryViews}}" wx:key="entryId" id="entry-{{item.entryId}}" class="entry"><template is="entry" data="{{item,textStyle}}"/></view>
   <view wx:if="{{view.loadingNewer}}" class="message">正在加载后面的记录…</view>
 
-  <view wx:if="{{!view.after && view.entries.length>3}}" class="finish">—— · ——</view>
  </block>
 </scroll-view>
      </view>
-     <image class="reader-rings" src="/assets/rings.png"/>
-    </view>
+ <image class="reader-rings" src="/assets/rings.png"/>
+ </view>
 <view wx:if="{{view.pendingCount > 0}}" class="new-records" bindtap="onRefreshNew">{{view.pendingCount}} 条新记录 ↓</view>
+<view wx:if="{{view.pageError || view.changeError}}" class="refresh-toast">
+ <text class="refresh-toast-text">{{view.pageError || view.changeError}}</text>
+ <text class="refresh-toast-action" bindtap="onRetry">重试</text>
+</view>
 </view>
 </page-shell>

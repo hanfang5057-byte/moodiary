@@ -1,9 +1,9 @@
 import {
   registerPage,
   connect,
-  caption,
   highlight,
   readerPageState,
+  searchCaption,
 } from '../../reader/history.js';
 import { searchQuerySchema, type Entry } from '../../../shared/contracts/journal.js';
 import { readPageShellLayout } from '../../layout.js';
@@ -13,7 +13,7 @@ function row(item: Entry, query: string) {
   return {
     entryId: item.entryId,
     time: item.time,
-    caption: caption(item.day),
+    caption: searchCaption(item.day),
     parts: highlight(item.text, query),
     url: '/pages/detail/index?day=' + item.day + '&anchor=' + encodeURIComponent(item.entryId),
   };

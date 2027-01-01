@@ -1,0 +1,18 @@
+<page-shell title="{{title}}" showBack="{{true}}" backUrl="/pages/account/index">
+ <scroll-view type="list" scroll-y style="height:{{height}}px" show-scrollbar="{{false}}">
+  <view class="paper info-paper" style="min-height:{{height-53}}px">
+   <image class="rings" src="/assets/rings.png"/>
+   <view class="info-head">
+    <view class="info-hero">{{hero}}</view>
+    <image class="info-lake" mode="aspectFit" src="/assets/lake.png"/>
+   </view>
+   <view class="info-subtitle">{{subtitle}}</view>
+   <view wx:for="{{sections}}" wx:key="heading" class="info-section">
+    <view class="info-section-title">{{item.heading}}</view>
+    <view class="info-card"><text class="info-card-text">{{item.body}}</text></view>
+   </view>
+   <view class="info-final-heading">{{finalHeading}}</view>
+   <view class="info-final-body">{{finalBody}}</view>
+  </view>
+ </scroll-view>
+</page-shell>

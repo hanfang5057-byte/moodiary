@@ -10,8 +10,28 @@
   padding-top: 35px;
 }
 .icon {
+  display: block;
+}
+.search-icon {
+  width: 24px;
+  height: 24px;
+}
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  margin: 0 8px;
+  color: #212923;
+  font-size: 17px;
+  line-height: 28px;
+}
+.clear-icon {
   width: 18px;
   height: 18px;
+}
+.caption-arrow {
+  width: 24px;
+  height: 24px;
 }
 .result {
   padding: 20px 0;
@@ -19,7 +39,70 @@
 }
 .caption {
   justify-content: space-between;
-  font-size: 17px;
-  font-weight: 600;
-  margin-bottom: 12px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 22px;
+  margin-bottom: 14px;
+}
+.search-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 86px;
+}
+.search-loading-more {
+  display: block;
+  padding: 16px 0;
+}
+.search-loading-text {
+  display: block;
+  margin-top: 16px;
+  font-size: 15px;
+  line-height: 21px;
+  color: #66746c;
+  text-align: center;
+}
+.search-loading-more .search-loading-text {
+  margin-top: 0;
+  color: #306f54;
+  font-size: 16px;
+  font-weight: 500;
+}
+.search-start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 86px;
+}
+.search-start-art {
+  width: 91px;
+  height: 46px;
+}
+.search-start-hint {
+  margin-top: 27px;
+  font-size: 15px;
+  line-height: 21px;
+  color: #66746c;
+}
+.search-state {
+  padding-top: 92px;
+}
+.search-state-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: #e5f0e8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.search-state-glyph {
+  width: 36px;
+  height: 36px;
+}
+.search-error .action {
+  margin-top: 64px;
+}
+.result .time {
+  color: #306f54;
 }

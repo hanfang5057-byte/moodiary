@@ -1,9 +1,11 @@
 import { expect, it } from 'vite-plus/test';
 import {
+  FONT_PRESET_IDS,
   FONT_PRESETS,
   THEME_VARIABLES,
   buildReaderTextStyle,
   buildThemeVariables,
+  isFontPresetId,
 } from './theme.js';
 
 it('keeps the four reader typography presets aligned with the design values', () => {
@@ -13,6 +15,11 @@ it('keeps the four reader typography presets aligned with the design values', ()
     large: { label: '大', fontSize: 20, lineHeight: 34 },
     xlarge: { label: '特大', fontSize: 23, lineHeight: 39 },
   });
+  expect(FONT_PRESET_IDS).toStrictEqual(['small', 'standard', 'large', 'xlarge']);
+  for (const id of FONT_PRESET_IDS) {
+    expect(isFontPresetId(id)).toBe(true);
+  }
+  expect(isFontPresetId('huge')).toBe(false);
 });
 
 it('serializes the paper theme variables for Skyline pages', () => {

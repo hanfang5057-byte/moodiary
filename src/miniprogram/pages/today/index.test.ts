@@ -7,6 +7,7 @@ import type { TodayState } from '../../reader/model.js';
 import type { EntryMediaView } from '../../reader/media.js';
 import { createApiClient } from '../../api-client.js';
 import { openSession } from '../../auth.js';
+import { readerTextStyle } from '../../reader/preferences.js';
 
 vi.mock('../../config.js', () => ({
   SERVICE_API_BASE: 'https://api.example.test',
@@ -440,7 +441,7 @@ it('reads today, restores targets, polls new records', async () => {
 
   expect(context.data).toMatchObject({
     navTitle: '今天',
-    dayHeading: '12月28日',
+    dayHeading: '12 月 28 日',
     scrollHeight: 719,
     readerHeight: 666,
   });
@@ -463,7 +464,7 @@ it('reads today, restores targets, polls new records', async () => {
   await page.onReaderScroll.call(context, { detail: { scrollTop: 40 } });
   expect(context.data.navTitle).toBe('今天');
   await page.onReaderScroll.call(context, { detail: { scrollTop: 108 } });
-  expect(context.data.navTitle).toBe('12月28日');
+  expect(context.data.navTitle).toBe('12 月 28 日');
   await page.onReaderScroll.call(context, { detail: { scrollTop: 10 } });
   expect(context.data.navTitle).toBe('今天');
 
@@ -499,7 +500,7 @@ it('reads today, restores targets, polls new records', async () => {
   expect(context.data.scrollIntoView).toBe('entry-e4');
   expect(context.data.scrollTop).toBe(100);
   await page.onReaderScroll.call(context, { detail: { scrollTop: 108 } });
-  expect(context.data.navTitle).toBe('12月28日');
+  expect(context.data.navTitle).toBe('12 月 28 日');
 
   dayReply = (options, body) => {
     if (body.cursor === 'a4') {
@@ -554,6 +555,7 @@ it('reads today, restores targets, polls new records', async () => {
     });
   await page.onScrollToLower.call(context);
   expect(context.data.view.pageError).toContain('INVALID_INPUT');
+  expect(context.data.view.entries.length).toBeGreaterThan(0);
   dayReply = (options) =>
     options.success({ statusCode: 200, data: dayResponse([entry('e2'), entry('e3')]) });
   await page.onRetry.call(context);
@@ -1306,6 +1308,15 @@ it('surfaces a change polling failure without dropping loaded entries', async ()
   expect(requests.map((r) => new URL(r.url).pathname)).toStrictEqual(['/api/v1/days/changes']);
   expect(c.data.view.changeError).toContain('网络');
   expect(c.data.view.entries.map((item) => item.entryId)).toStrictEqual(['e2', 'e3']);
+  changesReply = (options) =>
+    options.success({
+      statusCode: 200,
+      data: { addedCount: 0, firstAddedId: null, version: 'v_8' },
+    });
+  poll();
+  await flush();
+  expect(c.data.view.changeError).toBe('');
+  expect(c.data.view.entries.map((item) => item.entryId)).toStrictEqual(['e2', 'e3']);
 });
 
 it('reuses another page renewal and ignores a late 401 from the old token', async () => {
@@ -2034,4 +2045,768 @@ it('ignores a rejected scroll measurement after the page unloads', async () => {
   deferredQueryCallback(null);
   await loading;
   expect(c.data.view.phase).toBe('ready');
+});
+
+it('applies stored reading preferences at load and while reading', async () => {
+  if (!page) throw new Error('missing page');
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'large',
+    showLines: true,
+  });
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 120, bottom: 200 }],
+  };
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  expect(c.data.textStyle).toContain('font-size: 20px;');
+  expect(c.data.view.phase).toBe('ready');
+
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'small',
+    showLines: false,
+  });
+  await page.onShow.call(c);
+  expect(c.data.textStyle).toBe('font-size: 15px; line-height: 25px;');
+  expect(c.data.scrollIntoView).toBe('entry-e2');
+});
+
+it('applies stored preferences after background re-entry while keeping the saved anchor', async () => {
+  if (!page) throw new Error('missing page');
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'standard',
+    showLines: true,
+  });
+  storage.set(`little-days.reader-position.${accountKey}.2026-12-28`, {
+    entryId: 'e2',
+    offset: 120,
+  });
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 120, bottom: 200 }],
+  };
+  const anchored: string[] = [];
+  dayReply = (options, body) => {
+    if (body.anchorId !== undefined) anchored.push(body.anchorId);
+    options.success({ statusCode: 200, data: dayResponse([entry('e2'), entry('e3')]) });
+  };
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  expect(c.data.scrollIntoView).toBe('entry-e2');
+
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'large',
+    showLines: false,
+  });
+  await page.onHide.call(c);
+  clearReaderSession();
+  await page.onShow.call(c);
+  expect(c.data.textStyle).toBe(readerTextStyle({ font: 'large', showLines: false }));
+  expect(c.data.view.phase).toBe('ready');
+  expect(c.data.scrollIntoView).toBe('entry-e2');
+  expect(anchored).toStrictEqual(['e2', 'e2']);
+});
+
+it('does not capture the old account anchor when the shared session switches accounts', async () => {
+  if (!page) throw new Error('missing page');
+  const t1 = { ...sessionResponse, expiresAt: '2026-12-28T06:00:20.000Z' };
+  const otherAccountKey = '22222222-2222-4222-8222-222222222222';
+  const t2 = { ...sessionResponse, token: 'other-token', accountKey: otherAccountKey };
+  sessionReply = (options) => options.success({ statusCode: 200, data: t1 });
+  storage.set(`little-days.reader-preferences.${otherAccountKey}`, {
+    font: 'large',
+    showLines: false,
+  });
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  expect(c.data.view.phase).toBe('ready');
+
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T06:01:00Z'));
+  sessionReply = (options) => options.success({ statusCode: 200, data: t2 });
+  const other = createApiClient({ baseUrl: 'https://api.example.test' });
+  expect(await openSession(other, true)).toStrictEqual({ ok: true, value: t2 });
+  const pendingDay: { value: RequestOptions | null } = { value: null };
+  dayReply = (options) => {
+    pendingDay.value = options;
+  };
+  deferNextQuery = true;
+  requests = [];
+  const showing = page.onShow.call(c);
+  await flush();
+  expect(c.data.view).toMatchObject({ phase: 'loading', entries: [] });
+  expect(deferredQueryCallback).toBeNull();
+  if (pendingDay.value === null) throw new Error('new account day request was not sent');
+  pendingDay.value.success({ statusCode: 200, data: dayResponse([entry('b1')]) });
+  await showing;
+  expect(c.data.textStyle).toBe(readerTextStyle({ font: 'large', showLines: false }));
+  expect(c.data.view.entries.map((item) => item.entryId)).toStrictEqual(['b1']);
+  expect(deferredQueryCallback).toBeNull();
+  deferNextQuery = false;
+});
+
+it('ignores a stale bootstrap preference measurement after another account takes over', async () => {
+  if (!page) throw new Error('missing page');
+  sessionReply = (options) => options.success({ statusCode: 200, data: sessionResponse });
+  const first = makeContext();
+  activeContext = first;
+  const firstLoad = page.onLoad.call(first);
+  await page.onShow.call(first);
+  await firstLoad;
+  expect(first.data.view.phase).toBe('ready');
+  const originalStyle = first.data.textStyle;
+
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'xlarge',
+    showLines: false,
+  });
+  deferNextQuery = true;
+  clearReaderSession();
+  const firstShow = page.onShow.call(first);
+  await flush();
+  const pendingMeasure = deferredQueryCallback;
+  if (pendingMeasure === null) throw new Error('preference measurement was not deferred');
+
+  const otherAccountKey = '22222222-2222-4222-8222-222222222222';
+  const otherSession = {
+    ...sessionResponse,
+    token: 'other-token',
+    accountKey: otherAccountKey,
+  };
+  storage.set(`little-days.reader-preferences.${otherAccountKey}`, {
+    font: 'small',
+    showLines: false,
+  });
+  sessionReply = (options) => options.success({ statusCode: 200, data: otherSession });
+  clearReaderSession();
+  dayReply = (options) => options.success({ statusCode: 200, data: dayResponse([entry('b1')]) });
+  const second = makeContext();
+  const secondLoad = page.onLoad.call(second);
+  activeContext = second;
+  await page.onShow.call(second);
+  await secondLoad;
+  expect(second.data.view.phase).toBe('ready');
+  expect(second.data.textStyle).toBe(readerTextStyle({ font: 'small', showLines: false }));
+  expect(second.data.view.entries.map((item) => item.entryId)).toStrictEqual(['b1']);
+
+  pendingMeasure([measurement.view, measurement.entries]);
+  await firstShow;
+  expect(first.data.textStyle).toBe(originalStyle);
+  expect(second.data.textStyle).toBe(readerTextStyle({ font: 'small', showLines: false }));
+  expect(second.data.view.entries.map((item) => item.entryId)).toStrictEqual(['b1']);
+
+  requests = [];
+  await page.onShow.call(second);
+  const changes = requests.find((request) => request.url.endsWith('/api/v1/days/changes'));
+  expect(changes?.header.Authorization).toBe('Bearer other-token');
+});
+
+it('ignores a stored preference measurement that finishes after unload', async () => {
+  if (!page) throw new Error('missing page');
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  const originalStyle = c.data.textStyle;
+
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'xlarge',
+    showLines: false,
+  });
+  deferNextQuery = true;
+  clearReaderSession();
+  const showing = page.onShow.call(c);
+  await flush();
+  const pendingMeasure = deferredQueryCallback;
+  if (pendingMeasure === null) throw new Error('preference measurement was not deferred');
+  await page.onUnload.call(c);
+  activeContext = null;
+  pendingMeasure([measurement.view, measurement.entries]);
+  await showing;
+  expect(c.data.textStyle).toBe(originalStyle);
+  expect(intervalCallback).toBeNull();
+});
+
+it('keeps the latest preference update across overlapping onShow calls', async () => {
+  if (!page) throw new Error('missing page');
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'large',
+    showLines: false,
+  });
+  deferNextQuery = true;
+  const firstShow = page.onShow.call(c);
+  await flush();
+  const pendingMeasure = deferredQueryCallback;
+  if (pendingMeasure === null) throw new Error('preference measurement was not deferred');
+  await page.onShow.call(c);
+  const nextStyle = readerTextStyle({ font: 'large', showLines: false });
+  expect(c.data.textStyle).toBe(nextStyle);
+  pendingMeasure([measurement.view, measurement.entries]);
+  await firstShow;
+  expect(c.data.textStyle).toBe(nextStyle);
+});
+
+it('applies stored preferences without measuring a view that is not ready', async () => {
+  if (!page) throw new Error('missing page');
+  dayReply = (options) =>
+    options.success({
+      statusCode: 200,
+      data: { items: [], total: 0, version: 'v_7', before: null, after: null },
+    });
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  expect(c.data.view.phase).toBe('empty');
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'large',
+    showLines: false,
+  });
+  deferNextQuery = true;
+  await page.onShow.call(c);
+  expect(c.data.textStyle).toBe(readerTextStyle({ font: 'large', showLines: false }));
+  expect(deferredQueryCallback).toBeNull();
+  deferNextQuery = false;
+});
+
+it('stops a stored preference update when the page unloads before its scroll settles', async () => {
+  if (!page) throw new Error('missing page');
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 120, bottom: 200 }],
+  };
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'large',
+    showLines: false,
+  });
+  deferNextTick = true;
+  const showing = page.onShow.call(c);
+  await flush();
+  const settled = deferredNextTickCallback;
+  if (settled === null) throw new Error('nextTick was not deferred');
+  await page.onUnload.call(c);
+  activeContext = null;
+  settled();
+  await showing;
+  expect(intervalCallback).toBeNull();
+});
+
+it('ignores a load result that arrives after the page unloads', async () => {
+  if (!page) throw new Error('missing page');
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  const pending: { value: RequestOptions | null } = { value: null };
+  dayReply = (options, body) => {
+    if (body.cursor !== undefined) {
+      pending.value = options;
+      return;
+    }
+    options.success({ statusCode: 200, data: dayResponse([entry('e2'), entry('e3')]) });
+  };
+  const loadingMore = page.onScrollToLower.call(c);
+  await flush();
+  if (pending.value === null) throw new Error('pagination request was not sent');
+  await page.onUnload.call(c);
+  activeContext = null;
+  pending.value.success({
+    statusCode: 200,
+    data: dayResponse([entry('e4')], { version: 'v_8', before: 'b', after: null }),
+  });
+  await loadingMore;
+  expect(c.data.view.entries.map((item) => item.entryId)).toStrictEqual(['e2', 'e3']);
+});
+
+it('skips loading older entries when the page changes during anchor capture', async () => {
+  if (!page) throw new Error('missing page');
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 120, bottom: 200 }],
+  };
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  requests = [];
+  deferNextQuery = true;
+  const loadingOlder = page.onScrollToUpper.call(c);
+  await flush();
+  const anchor = deferredQueryCallback;
+  if (anchor === null) throw new Error('anchor measurement was not deferred');
+  await page.onUnload.call(c);
+  activeContext = null;
+  anchor([measurement.view, measurement.entries]);
+  await loadingOlder;
+  expect(requests.some((request) => request.url.endsWith('/api/v1/days/read'))).toBe(false);
+});
+
+it('shows empty-day polling failures without dropping the empty state and retries into entries', async () => {
+  if (!page) throw new Error('missing page');
+  dayReply = (options) =>
+    options.success({
+      statusCode: 200,
+      data: { items: [], total: 0, version: 'v_7', before: null, after: null },
+    });
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  const poll = intervalCallback;
+  if (poll === null) throw new Error('polling was not scheduled');
+  changesReply = (options) =>
+    options.success({
+      statusCode: 503,
+      data: { error: { code: 'UNAVAILABLE', retryable: true }, requestId: 'req_empty' },
+    });
+  poll();
+  await flush();
+  expect(c.data.view).toMatchObject({
+    phase: 'empty',
+    entries: [],
+    changeError: '请检查网络连接后重试。',
+  });
+  dayReply = (options) => options.success({ statusCode: 200, data: dayResponse([entry('e4')]) });
+  await page.onRetry.call(c);
+  expect(c.data.view).toMatchObject({ phase: 'ready', changeError: '' });
+  expect(c.data.view.entries.map((item) => item.entryId)).toStrictEqual(['e4']);
+});
+
+it('keeps the new poll when a stale onShow finishes after another page takes over', async () => {
+  if (!page) throw new Error('missing page');
+  const first = makeContext();
+  activeContext = first;
+  const firstLoad = page.onLoad.call(first);
+  await page.onShow.call(first);
+  await firstLoad;
+  const staleObserver = observerCallback;
+  if (staleObserver === null) throw new Error('observer was not installed');
+
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-29T04:00:00Z'));
+  accountReply = (options) =>
+    options.success({
+      statusCode: 200,
+      data: { ...accountResponse, today: '2026-12-29' },
+    });
+  storage.set(`little-days.reader-position.${accountKey}.2026-12-29`, {
+    entryId: 'e2',
+    offset: 24,
+  });
+  const image: Media = {
+    id: 'img-1',
+    kind: 'image',
+    name: 'a.jpg',
+    mime: 'image/jpeg',
+    bytes: 100,
+    hasThumb: false,
+    width: 100,
+    height: 100,
+  };
+  dayReply = (options) =>
+    options.success({
+      statusCode: 200,
+      data: dayResponse([{ ...entry('e2'), media: [image] }, entry('e3')]),
+    });
+  deferNextTick = true;
+  const showing = page.onShow.call(first);
+  for (let attempt = 0; attempt < 4; attempt += 1) await flush();
+  const pendingTick = deferredNextTickCallback;
+  if (pendingTick === null) throw new Error('nextTick was not deferred');
+
+  const second = makeContext();
+  activeContext = second;
+  const secondLoad = page.onLoad.call(second);
+  await page.onShow.call(second);
+  await secondLoad;
+  expect(second.data.view.phase).toBe('ready');
+  const poll = intervalCallback;
+  if (poll === null) throw new Error('polling was not scheduled');
+  const cleared = intervalCleared;
+  pendingTick();
+  await showing;
+  await flush();
+  expect(intervalCallback).toBe(poll);
+  expect(intervalCleared).toBe(cleared);
+
+  requests = [];
+  staleObserver({ id: 'entry-e2' });
+  expect(requests).toHaveLength(0);
+  changesReply = (options) =>
+    options.success({
+      statusCode: 200,
+      data: { addedCount: 1, firstAddedId: 'e4', version: 'v_8' },
+    });
+  intervalCallback?.();
+  await flush();
+  expect(second.data.view.pendingCount).toBe(1);
+  expect(first.data.view.pendingCount).toBe(0);
+});
+
+it('does not let an old poll clear the new poll lock', async () => {
+  if (!page) throw new Error('missing page');
+  const first = makeContext();
+  activeContext = first;
+  const firstLoad = page.onLoad.call(first);
+  await page.onShow.call(first);
+  await firstLoad;
+
+  const held: RequestOptions[] = [];
+  changesReply = (options) => {
+    held.push(options);
+  };
+  const firstPoll = intervalCallback;
+  if (firstPoll === null) throw new Error('polling was not scheduled');
+  firstPoll();
+  await flush();
+  expect(held).toHaveLength(1);
+
+  const second = makeContext();
+  activeContext = second;
+  const secondLoad = page.onLoad.call(second);
+  await page.onShow.call(second);
+  await secondLoad;
+  const secondPoll = intervalCallback;
+  if (secondPoll === null) throw new Error('new polling was not scheduled');
+  secondPoll();
+  await flush();
+  expect(held).toHaveLength(2);
+  secondPoll();
+  await flush();
+  expect(held).toHaveLength(2);
+
+  const firstCheck = held[0];
+  if (firstCheck === undefined) throw new Error('first poll request was not sent');
+  firstCheck.success({
+    statusCode: 200,
+    data: { addedCount: 1, firstAddedId: 'a4', version: 'v_8' },
+  });
+  await flush();
+  secondPoll();
+  await flush();
+  expect(held).toHaveLength(2);
+
+  const secondCheck = held[1];
+  if (secondCheck === undefined) throw new Error('second poll request was not sent');
+  secondCheck.success({
+    statusCode: 200,
+    data: { addedCount: 1, firstAddedId: 'b4', version: 'v_8' },
+  });
+  await flush();
+  expect(second.data.view.pendingCount).toBe(1);
+  expect(first.data.view.pendingCount).toBe(0);
+});
+
+it('ignores a delayed scroll callback after another page takes over', async () => {
+  if (!page) throw new Error('missing page');
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 120, bottom: 200 }],
+  };
+  const first = makeContext();
+  activeContext = first;
+  const firstLoad = page.onLoad.call(first);
+  await page.onShow.call(first);
+  await firstLoad;
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'large',
+    showLines: false,
+  });
+  deferNextTick = true;
+  const showing = page.onShow.call(first);
+  await flush();
+  const pendingTick = deferredNextTickCallback;
+  if (pendingTick === null) throw new Error('nextTick was not deferred');
+  deferNextSetData = true;
+  pendingTick();
+  await flush();
+  const staleCallback = deferredSetDataCallback;
+  if (staleCallback === null) throw new Error('scroll callback was not deferred');
+
+  const second = makeContext();
+  activeContext = second;
+  const secondLoad = page.onLoad.call(second);
+  await page.onShow.call(second);
+  await secondLoad;
+  second.data.scrollIntoView = 'entry-B1';
+  const setData = vi.spyOn(first, 'setData');
+  staleCallback();
+  await showing;
+  await flush();
+  expect(setData).not.toHaveBeenCalled();
+  expect(second.data.scrollIntoView).toBe('entry-B1');
+});
+
+it('replaces an in-flight scroll correction with a newer target in the same window', async () => {
+  if (!page) throw new Error('missing page');
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 120, bottom: 200 }],
+  };
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'large',
+    showLines: false,
+  });
+  deferNextTick = true;
+  const firstShowing = page.onShow.call(c);
+  await flush();
+  const pendingTick = deferredNextTickCallback;
+  if (pendingTick === null) throw new Error('nextTick was not deferred');
+  deferNextQuery = true;
+  pendingTick();
+  await flush();
+  const staleMeasurement = deferredQueryCallback;
+  if (staleMeasurement === null) throw new Error('scroll measurement was not deferred');
+
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 100 },
+    entries: [{ id: 'e3', top: 300, bottom: 380 }],
+  };
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'small',
+    showLines: false,
+  });
+  await page.onShow.call(c);
+  staleMeasurement([{ top: 0, bottom: 800, scrollTop: 0 }, [{ id: 'e2', top: 120, bottom: 200 }]]);
+  await firstShowing;
+  await flush();
+  expect(c.data.textStyle).toBe(readerTextStyle({ font: 'small', showLines: false }));
+  expect(c.data.scrollIntoView).toBe('entry-e3');
+  expect(c.data.scrollTop).toBe(100);
+});
+
+it('does not scroll after an older-entry request stops owning the page', async () => {
+  if (!page) throw new Error('missing page');
+  const registered = page;
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 120, bottom: 200 }],
+  };
+  const first = makeContext();
+  activeContext = first;
+  const firstLoad = page.onLoad.call(first);
+  await page.onShow.call(first);
+  await firstLoad;
+  dayReply = (options, body) => {
+    if (body.cursor !== undefined) {
+      options.success({
+        statusCode: 200,
+        data: dayResponse([entry('e2'), entry('e3'), entry('e4')], {
+          version: 'v_7',
+          before: null,
+          after: 'a',
+        }),
+      });
+      return;
+    }
+    options.success({ statusCode: 200, data: dayResponse([entry('e2'), entry('e3')]) });
+  };
+  const second = makeContext();
+  const secondLoad: { pending: Promise<void> | null } = { pending: null };
+  let swapped = false;
+  const scrollWrites: string[] = [];
+  const originalSetData = first.setData.bind(first);
+  first.setData = (patch, callback) => {
+    if (typeof patch.scrollIntoView === 'string') scrollWrites.push(patch.scrollIntoView);
+    originalSetData(patch, callback);
+    if (!swapped && 'view' in patch) {
+      swapped = true;
+      queueMicrotask(() => {
+        activeContext = second;
+        secondLoad.pending = registered.onLoad.call(second);
+      });
+    }
+  };
+  await page.onScrollToUpper.call(first);
+  if (secondLoad.pending === null) throw new Error('second page was not started');
+  await secondLoad.pending;
+  expect(swapped).toBe(true);
+  expect(scrollWrites).toStrictEqual([]);
+  expect(second.data.scrollIntoView).not.toBe('entry-e2');
+});
+
+it('does not assign a bootstrap controller after a preference read lets another page take over', async () => {
+  if (!page) throw new Error('missing page');
+  const registered = page;
+  const first = makeContext();
+  activeContext = first;
+  const firstLoad = page.onLoad.call(first);
+  await page.onShow.call(first);
+  await firstLoad;
+  const originalStyle = first.data.textStyle;
+  const otherAccountKey = '22222222-2222-4222-8222-222222222222';
+  const second = makeContext();
+  const secondLoad: { pending: Promise<void> | null } = { pending: null };
+  const originalGetStorageSync = fakeWx.getStorageSync.bind(fakeWx);
+  let triggered = false;
+  fakeWx.getStorageSync = (key: string) => {
+    const value = originalGetStorageSync(key);
+    if (!triggered && key === `little-days.reader-preferences.${accountKey}`) {
+      triggered = true;
+      queueMicrotask(() => {
+        sessionReply = (options) =>
+          options.success({
+            statusCode: 200,
+            data: { ...sessionResponse, token: 'other-token', accountKey: otherAccountKey },
+          });
+        clearReaderSession();
+        activeContext = second;
+        secondLoad.pending = registered.onLoad.call(second);
+      });
+    }
+    return value;
+  };
+  try {
+    clearReaderSession();
+    await page.onShow.call(first);
+    if (secondLoad.pending === null) throw new Error('second page was not started');
+    await secondLoad.pending;
+    await flush();
+    expect(triggered).toBe(true);
+    expect(second.data.view.phase).toBe('ready');
+    requests = [];
+    await page.onShow.call(second);
+    const changes = requests.find((request) => request.url.endsWith('/api/v1/days/changes'));
+    expect(changes?.header.Authorization).toBe('Bearer other-token');
+    expect(first.data.textStyle).toBe(originalStyle);
+  } finally {
+    fakeWx.getStorageSync = originalGetStorageSync;
+  }
+});
+
+it('ignores retry invoked on a page that no longer owns the reader', async () => {
+  if (!page) throw new Error('missing page');
+  const first = makeContext();
+  activeContext = first;
+  const firstLoad = page.onLoad.call(first);
+  await page.onShow.call(first);
+  await firstLoad;
+  const second = makeContext();
+  activeContext = second;
+  const secondLoad = page.onLoad.call(second);
+  await page.onShow.call(second);
+  await secondLoad;
+  const poll = intervalCallback;
+  if (poll === null) throw new Error('polling was not scheduled');
+  const cleared = intervalCleared;
+  await page.onShow.call(first);
+  await page.onHide.call(first);
+  await page.onMediaOpen.call(first, { currentTarget: { dataset: {} } });
+  await page.onAudioToggle.call(first, { currentTarget: { dataset: {} } });
+  page.onAudioSeek.call(first, {
+    currentTarget: { dataset: {} },
+    detail: { value: 1 },
+  });
+  page.onAudioSpeed.call(first, { currentTarget: { dataset: {} } });
+  requests = [];
+  await page.onRetry.call(first);
+  expect(requests).toHaveLength(0);
+  expect(intervalCallback).toBe(poll);
+  expect(intervalCleared).toBe(cleared);
+  expect(second.data.view.phase).toBe('ready');
+});
+
+it('keeps correcting a newer target after an older measurement fails', async () => {
+  if (!page) throw new Error('missing page');
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 120, bottom: 200 }],
+  };
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'large',
+    showLines: false,
+  });
+  deferNextTick = true;
+  const firstShowing = page.onShow.call(c);
+  await flush();
+  const pendingTick = deferredNextTickCallback;
+  if (pendingTick === null) throw new Error('nextTick was not deferred');
+  deferNextQuery = true;
+  pendingTick();
+  await flush();
+  const staleMeasurement = deferredQueryCallback;
+  if (staleMeasurement === null) throw new Error('scroll measurement was not deferred');
+
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 100 },
+    entries: [{ id: 'e3', top: 300, bottom: 380 }],
+  };
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'small',
+    showLines: false,
+  });
+  await page.onShow.call(c);
+  staleMeasurement(null);
+  await firstShowing;
+  await flush();
+  expect(c.data.textStyle).toBe(readerTextStyle({ font: 'small', showLines: false }));
+  expect(c.data.scrollIntoView).toBe('entry-e3');
+  expect(c.data.scrollTop).toBe(100);
+});
+
+it('cancels a pending preference measurement when session renewal fails', async () => {
+  if (!page) throw new Error('missing page');
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 120, bottom: 200 }],
+  };
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'large',
+    showLines: false,
+  });
+  deferNextQuery = true;
+  const updating = page.onShow.call(c);
+  await flush();
+  const pendingMeasurement = deferredQueryCallback;
+  if (pendingMeasurement === null) throw new Error('preference measurement was not deferred');
+
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2031-01-01T00:00:00Z'));
+  sessionReply = (options) => options.fail({ errMsg: 'offline' });
+  await page.onShow.call(c);
+  expect(c.data.view).toMatchObject({ phase: 'blocked', authExpired: true });
+  const blockedStyle = c.data.textStyle;
+  const setData = vi.spyOn(c, 'setData');
+  pendingMeasurement([measurement.view, measurement.entries]);
+  await updating;
+  await flush();
+  expect(c.data.textStyle).toBe(blockedStyle);
+  expect(c.data.scrollIntoView).not.toBe('entry-e2');
+  expect(setData).not.toHaveBeenCalled();
 });

@@ -19,7 +19,9 @@
     "pages/memories/index",
     "pages/account/index",
     "pages/search/index",
-    "pages/detail/index"
+    "pages/detail/index",
+    "pages/preferences/index",
+    "pages/info/index"
   ],
   "subPackages": [
     {
@@ -46,7 +48,7 @@
   },
   "tabBar": {
     "color": "#191919",
-    "selectedColor": "#06c160",
+    "selectedColor": "#06703a",
     "backgroundColor": "#fafafa",
     "borderStyle": "white",
     "list": [

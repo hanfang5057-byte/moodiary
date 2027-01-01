@@ -1,0 +1,66 @@
+@import '../../reader/paper.wxss';
+.info-paper {
+  padding-top: 45px;
+}
+.info-head {
+  position: relative;
+  min-height: 31px;
+  padding-right: 100px;
+}
+.info-hero {
+  color: #212923;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 31px;
+}
+.info-lake {
+  position: absolute;
+  right: 0;
+  top: -14px;
+  width: 91px;
+  height: 46px;
+}
+.info-subtitle {
+  margin-top: 20px;
+  color: #68746d;
+  font-size: 15px;
+  line-height: 26px;
+}
+.info-section {
+  margin-top: 42px;
+}
+.info-section-title {
+  color: #246649;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+}
+.info-card {
+  margin-top: 16px;
+  padding: 16px 14px;
+  border-radius: 10px;
+  background: #e7f0e9;
+  box-sizing: border-box;
+}
+.info-card-text {
+  display: block;
+  color: #212923;
+  font-size: 15px;
+  line-height: 26px;
+  white-space: pre-wrap;
+}
+.info-final-heading {
+  margin-top: 44px;
+  color: #212923;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.info-final-body {
+  display: block;
+  margin-top: 20px;
+  color: #66746c;
+  font-size: 15px;
+  line-height: 26px;
+  white-space: pre-wrap;
+}
