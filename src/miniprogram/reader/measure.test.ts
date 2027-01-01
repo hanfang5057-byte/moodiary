@@ -1,5 +1,5 @@
 import { afterAll, expect, it, vi } from 'vite-plus/test';
-import { measureReader, scrollTopForTarget } from './measure.js';
+import { fitPaperEnd, measureReader, scrollTopForTarget } from './measure.js';
 
 let execResult: unknown = [];
 let createThrows = false;
@@ -64,4 +64,48 @@ it('rejects malformed measurements and query failures', async () => {
   createThrows = true;
   await expect(measureReader()).rejects.toThrow('无法读取当前阅读位置：Error: query:fail');
   createThrows = false;
+});
+
+it('补齐短页，满页、长页和未挂载的页尾只保留底边', () => {
+  const data = { paperEnd: 24, readerHeight: 664, entryViews: [1] };
+  const query = {
+    select: (selector: string) => {
+      expect(['.page-top', '.paper-end']).toContain(selector);
+      return query;
+    },
+    fields: vi.fn<() => void>(),
+
+    exec: (callback: (result: unknown) => void) => callback(execResult),
+  };
+  const page = {
+    data,
+    createSelectorQuery: () => query,
+    setData: (patch: { paperEnd: number }) => Object.assign(data, patch),
+  };
+  for (const [end, expected] of [
+    [{ top: 300 }, 464],
+    [{ top: 740 }, 24],
+    [{ top: 900 }, 24],
+    [null, 24],
+  ] as const) {
+    execResult = [{ top: 100 }, end];
+    fitPaperEnd(page);
+    expect(data.paperEnd).toBe(expected);
+  }
+  query.exec = (callback) => {
+    data.entryViews = Array.from({ length: 20 }, (_, index) => index);
+    callback([{ top: 108 }, { top: 527 }]);
+  };
+  data.paperEnd = 374;
+  fitPaperEnd(page);
+  expect(data.paperEnd).toBe(374);
+  fitPaperEnd(page);
+  fitPaperEnd(page);
+  expect(data.paperEnd).toBe(24);
+});
+
+it('Skyline 只返回视口矩形时使用滚动事件偏移', async () => {
+  execResult = [{ top: 91, bottom: 810 }, [{ id: 'entry-hit', top: 120, bottom: 199 }]];
+  const measured = await measureReader(430);
+  expect(scrollTopForTarget(measured, { entryId: 'hit', offset: 0 })).toBe(459);
 });

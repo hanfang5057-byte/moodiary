@@ -1,3 +1,4 @@
+@import '../../components/diary-paper/index.wxss';
 @import '../../reader/paper.wxss';
 .target {
   background: #e3f3e8;

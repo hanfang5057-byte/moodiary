@@ -10,7 +10,7 @@
 | 搜索       | 初始不展示历史；提交后按发生日倒序展示原文并高亮命中词；支持分页、无结果、失败重试保留输入、过期游标重查和清除                                               | `src/miniprogram/pages/search/`                                                    |
 | 详情       | 从日期进入从头读，从搜索进入按 `anchorId` 定位并高亮目标段；更早/更新分页、失败重试、目标不存在和过期快照状态；更早记录前插时按实际视口偏移恢复锚点          | `src/miniprogram/pages/detail/`                                                    |
 | 我的       | 默认纸船头像、昵称兜底、记录天数和小微使用说明；偏好设置未开放                                                                                               | `src/miniprogram/pages/account/`                                                   |
-| 共享阅读器 | 今天、详情、回忆和我的共用纸张组件，装订环随纸张和内容一起滚动。今天与详情保留关闭回弹的 `scroll-view`                                                       | `src/miniprogram/components/diary-paper/`、`src/miniprogram/pages/{today,detail}/` |
+| 共享阅读器 | 四页共用纸张样式。今天与详情按记录直接渲染列表项，装订环随首项滚动。回忆与我的使用完整纸张组件。                                                             | `src/miniprogram/components/diary-paper/`、`src/miniprogram/pages/{today,detail}/` |
 | 共享规则   | 日期标签、星期、月历网格、月份偏移、搜索词高亮和页面注册                                                                                                     | `src/miniprogram/reader/{date,history}.ts`                                         |
 
 ## P3 验收点

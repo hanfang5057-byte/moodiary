@@ -12,7 +12,7 @@ export interface ReaderMeasurement {
 const viewSchema = z.object({
   top: z.number(),
   bottom: z.number(),
-  scrollTop: z.number(),
+  scrollTop: z.number().optional(),
 });
 
 const rectSchema = z.object({
@@ -23,11 +23,11 @@ const rectSchema = z.object({
 
 const measurementSchema = z.tuple([viewSchema, z.array(rectSchema)]);
 
-export function measureReader(): Promise<ReaderMeasurement> {
+export function measureReader(scrollTop = 0): Promise<ReaderMeasurement> {
   return new Promise((resolve, reject) => {
     try {
       const query = wx.createSelectorQuery();
-      query.select('.reader').fields({ rect: true, scrollOffset: true });
+      query.select('.reader').fields({ rect: true });
       query.selectAll('.entry').boundingClientRect();
       query.exec((result: unknown) => {
         const parsed = measurementSchema.safeParse(result);
@@ -37,7 +37,7 @@ export function measureReader(): Promise<ReaderMeasurement> {
         }
         const [view, rects] = parsed.data;
         resolve({
-          scrollTop: view.scrollTop,
+          scrollTop: view.scrollTop ?? scrollTop,
           viewportTop: view.top,
           viewportBottom: view.bottom,
           entries: rects
@@ -68,4 +68,41 @@ export function scrollTopForTarget(
     anchor.top - measurement.viewportTop,
     target.offset,
   );
+}
+
+const edge = z.object({ top: z.number() });
+const paperBounds = z.tuple([edge, edge]);
+
+// Only the trailing list item stretches. A virtualized footer outside the window needs no fill.
+export function fitPaperEnd(page: {
+  createSelectorQuery?: () => {
+    select(selector: string): {
+      fields(options: WechatMiniprogram.Fields): void;
+    };
+    exec(callback: (result: unknown) => void): void;
+  };
+  data: { paperEnd: number; readerHeight: number; entryViews: readonly unknown[] };
+  setData(patch: { paperEnd: number }): void;
+}) {
+  // Skyline can estimate offscreen positions before layout. Even without a body,
+  // each row has a 21px time label, 5px gap and 24px bottom padding.
+  const { entryViews, readerHeight } = page.data;
+  if (entryViews.length * 50 >= readerHeight) {
+    if (page.data.paperEnd !== 24) page.setData({ paperEnd: 24 });
+    return;
+  }
+  const query = page.createSelectorQuery?.();
+  if (!query) return;
+  query.select('.page-top').fields({ rect: true });
+  query.select('.paper-end').fields({ rect: true });
+  query.exec((result: unknown) => {
+    if (page.data.entryViews !== entryViews) return;
+    const bounds = paperBounds.safeParse(result);
+    let paperEnd = 24;
+    if (bounds.success) {
+      const [start, end] = bounds.data;
+      paperEnd = Math.max(24, page.data.readerHeight - (end.top - start.top));
+    }
+    if (page.data.paperEnd !== paperEnd) page.setData({ paperEnd });
+  });
 }

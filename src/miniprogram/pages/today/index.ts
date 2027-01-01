@@ -5,7 +5,12 @@ import { openSession } from '../../auth.js';
 import { createApiClient } from '../../api-client.js';
 import type { SessionResponse } from '../../../shared/contracts/identity.js';
 import { readPageShellLayout } from '../../layout.js';
-import { measureReader, scrollTopForTarget, type ReaderMeasurement } from '../../reader/measure.js';
+import {
+  fitPaperEnd,
+  measureReader,
+  scrollTopForTarget,
+  type ReaderMeasurement,
+} from '../../reader/measure.js';
 import {
   blockedState,
   failureMessage,
@@ -51,6 +56,7 @@ interface TodayPageData {
   textStyle: string;
   scrollHeight: number;
   readerHeight: number;
+  paperEnd: number;
   scrollTop: number;
   scrollIntoView: string;
   entryViews: EntryMediaView[];
@@ -200,6 +206,7 @@ function renderView(owner: PageOwner, state: TodayState): boolean {
   }
   page.setData(patch, () => {
     if (!isCurrentOwner(owner)) return;
+    fitPaperEnd(page);
     setupMediaObserver(owner);
   });
   if (state.authExpired) {
@@ -250,7 +257,7 @@ async function correctScroll(owner: PageOwner): Promise<void> {
     while (target !== null) {
       let measurement: ReaderMeasurement;
       try {
-        measurement = await measureReader();
+        measurement = await measureReader(currentScrollTop);
       } catch {
         if (!isCurrentOwner(owner)) return;
         if (pendingTarget !== target) {
@@ -477,7 +484,7 @@ function startPolling(owner: ActivePageOwner): void {
 
 async function capturePosition(): Promise<ReadingPosition | null> {
   try {
-    const measurement = await measureReader();
+    const measurement = await measureReader(currentScrollTop);
     return pickReadingPosition(
       measurement.entries,
       measurement.viewportTop,
@@ -526,6 +533,7 @@ Page({
     textStyle: readerTextStyle(DEFAULT_READER_PREFERENCES),
     scrollHeight: 0,
     readerHeight: 0,
+    paperEnd: 24,
     scrollTop: 0,
     scrollIntoView: '',
     entryViews: [],

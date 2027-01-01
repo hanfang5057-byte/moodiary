@@ -1,3 +1,4 @@
+@import '../../components/diary-paper/index.wxss';
 @import '../../reader/paper.wxss';
 .today {
   position: relative;

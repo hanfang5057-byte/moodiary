@@ -1,10 +1,32 @@
-.paper {
+.paper,
+.page-top,
+.sheet-row,
+.placeholder,
+.entry,
+.paper-end {
   position: relative;
-  margin: 17px 14px 36px;
-  padding: 0 19px 24px;
+  margin: 0 14px;
+  padding-left: 19px;
+  padding-right: 19px;
   box-sizing: border-box;
-  border-radius: 12px;
   background: #fffef9;
+}
+.paper,
+.page-top {
+  margin-top: 17px;
+  border-radius: 12px 12px 0 0;
+}
+.paper {
+  padding-bottom: 24px;
+  border-radius: 12px;
+}
+.paper-end {
+  min-height: 24px;
+  border-radius: 0 0 12px 12px;
+}
+.paper,
+.paper-end {
+  margin-bottom: 36px;
   color: #212923;
   box-shadow:
     0 2px 4px #183c3020,

@@ -1,21 +1,20 @@
 <import src="../../reader/paper.wxml"/>
 <page-shell title="日记详情" showBack="{{true}}" backUrl="/pages/today/index">
 <scroll-view scroll-y type="list" enhanced bounces="{{false}}" show-scrollbar="{{false}}" class="reader" style="height:{{height}}px" scroll-top="{{scrollTop}}" scroll-into-view="{{target}}" bindscroll="onReaderScroll" bindscrolltolower="newer" bindscrolltoupper="older">
-<diary-paper min-height="{{readerHeight}}">
 <view class="page-top">
 <template is="header" data="{{label,today:false}}"/></view>
-<view wx:if="{{view.before}}" class="link" bindtap="older">加载更早记录</view>
+<view wx:if="{{view.before}}" class="sheet-row link" bindtap="older">加载更早记录</view>
 <view wx:for="{{entryViews}}" wx:key="entryId" id="entry-{{item.entryId}}" class="entry {{anchor===item.entryId?'target':''}}"><template is="entry" data="{{item,textStyle}}"/></view>
-<view wx:if="{{busy&&!view.entries.length}}" class="placeholder"><template is="loading"/></view>
-<template wx:elif="{{error&&day}}" is="error" data="{{title:'日记加载失败',message:error}}"/>
-<view wx:elif="{{!view.entries.length}}" class="state unavailable-state">
+<view wx:if="{{busy&&!view.entries.length}}" class="placeholder" style="min-height:{{readerHeight-127}}px"><template is="loading"/></view>
+<view wx:elif="{{error&&day}}" class="placeholder" style="min-height:{{readerHeight-127}}px"><template is="error" data="{{title:'日记加载失败',message:error}}"/></view>
+<view wx:elif="{{!view.entries.length}}" class="sheet-row state unavailable-state" style="min-height:{{readerHeight-127}}px">
  <view class="state-icon"><image class="state-icon-glyph" src="/assets/search-error.png"/></view>
  <view class="heading">这篇日记已不可用</view>
  <view class="message">记录可能已变更，请回到日历查看。</view>
  <navigator class="action action-wide" open-type="switchTab" url="/pages/memories/index">返回日历</navigator>
 </view>
-<view wx:elif="{{view.after}}" class="link" bindtap="newer">继续阅读</view>
-<navigator wx:if="{{anchor}}" open-type="navigateBack" class="link">返回搜索结果</navigator>
-</diary-paper>
+<view wx:elif="{{view.after}}" class="sheet-row link" bindtap="newer">继续阅读</view>
+<navigator wx:if="{{anchor}}" open-type="navigateBack" class="sheet-row link">返回搜索结果</navigator>
+<view class="paper-end" style="height:{{paperEnd}}px"/>
 </scroll-view>
 </page-shell>
