@@ -1,3 +1,4 @@
+@import '../../components/diary-paper/index.wxss';
 @import '../../reader/paper.wxss';
 .search {
   margin: 0 0 20px;

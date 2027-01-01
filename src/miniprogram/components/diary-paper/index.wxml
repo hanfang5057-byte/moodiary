@@ -1,0 +1,4 @@
+<view class="paper {{flush?'flush':''}}" style="min-height:{{minHeight}}px">
+ <image class="rings" src="/assets/rings.png"/>
+ <slot/>
+</view>

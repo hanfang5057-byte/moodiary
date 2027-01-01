@@ -146,10 +146,40 @@ for (const tab of appConfig.tabBar.list) {
   for (const icon of [tab.iconPath, tab.selectedIconPath])
     assert.ok(existsSync(join(root, icon)), icon);
 }
-// The paper backing is fixed. Neither reader may bounce away from it.
+for (const page of ['memories', 'account']) {
+  const template = readFileSync(join(root, 'pages', page, 'index.wxml'), 'utf8');
+  assert.match(
+    template,
+    /<scroll-view[^>]*>\s*<diary-paper\b[^>]*>[\s\S]+<\/diary-paper>\s*<\/scroll-view>/,
+    page,
+  );
+  assert.ok(!template.includes('/assets/rings.png'), page);
+}
+assert.match(
+  readFileSync(join(root, 'reader/paper.wxml'), 'utf8'),
+  /<template name="header">\s*<image class="rings" src="\/assets\/rings\.png"/,
+);
 for (const reader of ['today', 'detail']) {
   const template = readFileSync(join(root, 'pages', reader, 'index.wxml'), 'utf8');
   const scroll = template.match(/<scroll-view\b[^>]*>/)?.[0] ?? '';
+  assert.ok(!template.includes('/assets/rings.png'), reader);
+  assert.match(scroll, /type="list"/, reader);
+  assert.ok(scroll.includes(reader === 'today' ? '{{scrollHeight}}' : '{{height}}'), reader);
+  assert.equal(template.match(/<scroll-view\b/g)?.length, 1);
+  const content = template.split(scroll)[1]?.split('</scroll-view>')[0] ?? '';
+  const row = '<view wx:for="{{entryViews}}" wx:key="entryId" id="entry-{{item.entryId}}"';
+  assert.ok(content.includes(row), reader);
+  const before = content.split(row)[0] ?? '';
+  assert.match(before, /<template is="header"/, reader);
+  const stack: string[] = [];
+  for (const tag of before.matchAll(/<(\/?)([\w-]+)([^>]*)>/g)) {
+    if (tag[1]) assert.equal(stack.pop(), tag[2]);
+    else if (!tag[3]?.endsWith('/')) stack.push(tag[2] ?? '');
+  }
+  assert.ok(
+    stack.every((tag) => tag === 'block'),
+    reader,
+  );
   assert.match(scroll, /\benhanced\b/, reader);
   assert.match(scroll, /\bbounces="\{\{false\}\}"/, reader);
 }

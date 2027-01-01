@@ -1,7 +1,6 @@
 <page-shell title="我的">
  <scroll-view scroll-y type="list" style="height:{{height}}px" show-scrollbar="{{false}}">
-  <view class="paper account-paper" style="min-height:{{height-53}}px">
-   <image class="rings" src="/assets/rings.png"/>
+  <diary-paper min-height="{{height-53}}" flush="{{true}}">
    <view class="profile-header">
     <image class="profile-art" mode="aspectFill" src="/assets/account-art.png"/>
     <image class="profile-avatar" src="/assets/avatar.png"/>
@@ -43,6 +42,6 @@
     <image class="menu-chevron" src="/assets/menu-chevron.png"/>
    </navigator>
    <view wx:if="{{error}}" class="link" bindtap="onShow">{{error}} 重试</view>
-  </view>
- </scroll-view>
+  </diary-paper>
+</scroll-view>
 </page-shell>

@@ -222,9 +222,10 @@ const fakeWx = {
     if (queryThrows) {
       throw new Error('query:fail');
     }
+    const selectors = ['.reader', '.page-top'];
     const query = {
       select(selector: string) {
-        expect(selector).toBe('.reader');
+        expect(selector).toBe(selectors.shift());
         return {
           fields() {
             return query;
@@ -539,6 +540,7 @@ it('reads today, restores targets, polls new records', async () => {
     'e6',
   ]);
   expect(context.data.scrollIntoView).toBe('entry-e5');
+  expect(context.data).toMatchObject({ targetOffset: -50 });
   expect(context.data.scrollTop).toBe(0);
   await page.onScrollToUpper.call(context);
   queryThrows = true;
@@ -2809,4 +2811,32 @@ it('cancels a pending preference measurement when session renewal fails', async 
   expect(c.data.textStyle).toBe(blockedStyle);
   expect(c.data.scrollIntoView).not.toBe('entry-e2');
   expect(setData).not.toHaveBeenCalled();
+});
+
+it('滚动期间丢弃旧矩形，按最新位置恢复今天的阅读偏移', async () => {
+  if (!page) throw new Error('missing page');
+  const c = makeContext();
+  activeContext = c;
+  storage.set(`little-days.reader-position.${accountKey}.2026-12-28`, {
+    entryId: 'e2',
+    offset: 24,
+  });
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  deferNextQuery = true;
+  const first = page.onReaderScroll.call(c, { detail: { scrollTop: 300 } });
+  await flush();
+  const stale = deferredQueryCallback;
+  if (!stale) throw new Error('missing initial measurement');
+  await page.onReaderScroll.call(c, { detail: { scrollTop: 410 } });
+  await page.onReaderScroll.call(c, { detail: { scrollTop: 500 } });
+  measurement = {
+    view: { top: 100, bottom: 819, scrollTop: 500 },
+    entries: [{ id: 'e2', top: 150, bottom: 220 }],
+  };
+  stale([{ top: 100, bottom: 819 }, measurement.entries]);
+  await first;
+  expect(c.data.scrollTop).toBe(526);
+  expect(500 + 50 - c.data.scrollTop).toBe(24);
 });

@@ -1,8 +1,7 @@
 <import src="../../reader/paper.wxml"/>
 <page-shell title="回忆">
 <scroll-view type="list" scroll-y style="height:{{height}}px" show-scrollbar="{{false}}">
-<view class="paper" style="min-height:{{height-53}}px">
- <image class="rings" src="/assets/rings.png"/>
+<diary-paper min-height="{{height-53}}">
  <block wx:if="{{month}}">
  <view class="row toolbar">
  <picker mode="date" fields="month" value="{{month}}" end="{{today}}" bindchange="onPick"><view>{{title}}</view></picker>
@@ -26,4 +25,5 @@
  </navigator>
  <view wx:else class="center"><view class="message empty-message">这一天没有记录</view><view class="action action-wide" data-day="{{today}}" bindtap="goToday">回到今天</view></view>
  </block>
-</view></scroll-view></page-shell>
+</diary-paper>
+</scroll-view></page-shell>

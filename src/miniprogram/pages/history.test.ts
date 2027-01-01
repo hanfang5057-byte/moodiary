@@ -1,3 +1,4 @@
+import * as measurement from '../reader/measure.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 import { page as calendar } from './memories/index.js';
 import { page as detail } from './detail/index.js';
@@ -139,6 +140,7 @@ async function openSearch() {
   return page;
 }
 async function openDetail(options: Record<string, string | undefined> = { day }) {
+  if (options.anchor) vi.stubGlobal('wx', { nextTick: (callback: () => void) => callback() });
   const page = mount(detail);
   page.onLoad(options);
   await page.onShow();
@@ -688,11 +690,13 @@ it('keeps the reading anchor after prepend with virtualized measurements', async
   expect(client(0).readDay).toHaveBeenLastCalledWith({ day, cursor: 'b' });
   expect(p.data.view.entries.map((item) => item.entryId)).toStrictEqual(['older', '1-id']);
   expect(p.data.target).toBe('entry-1-id');
+  expect(p.data).toMatchObject({ targetOffset: 20 });
   expect(p.data.scrollTop).toBe(428);
   expect(p.data.busy).toBe(false);
   expect(measurements).toHaveLength(0);
   expect(nextTickCalls).toBeGreaterThanOrEqual(2);
   await p.onReaderScroll();
+  expect(p.data).toMatchObject({ targetOffset: 20 });
   expect(p.data.scrollTop).toBe(428);
 });
 
@@ -749,6 +753,7 @@ it('keeps an anchor pending when the node is still absent and restores it on scr
     ],
   ]);
   await p.onReaderScroll();
+  expect(p.data).toMatchObject({ targetOffset: 20 });
   expect(p.data.scrollTop).toBe(428);
 });
 
@@ -1593,4 +1598,78 @@ it('discards a preview retry that resolves after switching months', async () => 
   retry.resolve(ok({ ...batch, items: [entry], total: 1 }));
   await showing;
   expect(p.data).toMatchObject({ month: '2026-11', day: '2026-11-01', count: 0, text: '' });
+});
+
+it('corrects a search jump that only reached the top of the paper', async () => {
+  vi.spyOn(measurement, 'measureReader').mockResolvedValue({
+    scrollTop: 0,
+    viewportTop: 100,
+    viewportBottom: 500,
+    entries: [{ id: '1-id', top: 680, bottom: 760 }],
+  });
+  const p = await openDetail({ day, anchor: '1-id' });
+  expect(p.data.scrollTop).toBe(580);
+});
+
+it.each([1, 2])('等待搜索命中在第 %i 次未渲染后出现', async (misses) => {
+  const viewport = { viewportTop: 100, viewportBottom: 500, scrollTop: 0 };
+  const measure = vi.spyOn(measurement, 'measureReader');
+  for (let i = 0; i < misses; i++) measure.mockResolvedValueOnce({ ...viewport, entries: [] });
+  measure.mockResolvedValue({ ...viewport, entries: [{ id: '1-id', top: 680, bottom: 760 }] });
+  const p = await openDetail({ day, anchor: '1-id' });
+  if (misses === 2) await p.onReaderScroll({ detail: { scrollTop: 10 } });
+  expect(p.data.scrollTop).toBe(580);
+  await p.onReaderScroll();
+  expect(measure).toHaveBeenCalledTimes(misses + 1);
+});
+
+it('卸载后丢弃迟到的搜索命中测量', async () => {
+  const viewport = { viewportTop: 100, viewportBottom: 500, scrollTop: 0 };
+  const measure = vi
+    .spyOn(measurement, 'measureReader')
+    .mockResolvedValue({ ...viewport, entries: [] });
+  const p = await openDetail({ day, anchor: '1-id' });
+  measure.mockResolvedValue({ ...viewport, entries: [{ id: '1-id', top: 680, bottom: 760 }] });
+  const pending = p.onReaderScroll();
+  p.onUnload();
+  await pending;
+  expect(p.data.scrollTop).toBe(0);
+});
+
+it('切换账号后旧搜索测量不能覆盖新会话位置', async () => {
+  const viewport = { viewportTop: 100, viewportBottom: 500, scrollTop: 0 };
+  const measure = vi
+    .spyOn(measurement, 'measureReader')
+    .mockResolvedValue({ ...viewport, entries: [] });
+  const p = await openDetail({ day, anchor: '1-id' });
+  const late = deferred<measurement.ReaderMeasurement>();
+  measure.mockReturnValueOnce(late.promise);
+  const pending = p.onReaderScroll();
+  login.mockResolvedValueOnce(ok({ token: 'tb', accountKey: 'acc-b' }));
+  await p.onShow();
+  late.resolve({ ...viewport, entries: [{ id: '1-id', top: 680, bottom: 760 }] });
+  await pending;
+  expect(p.data.scrollTop).toBe(0);
+});
+
+it('详情前插恢复忽略连续滚动中迟到的旧帧', async () => {
+  const p = await openDetail();
+  vi.stubGlobal('wx', { nextTick: (done: () => void) => done() });
+  const frame = {
+    viewportTop: 100,
+    viewportBottom: 819,
+    entries: [{ id: '1-id', top: 150, bottom: 220 }],
+  };
+  const late = deferred<measurement.ReaderMeasurement>();
+  vi.spyOn(measurement, 'measureReader')
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValue({ ...frame, scrollTop: 500 });
+  await p.onReaderScroll({ detail: { scrollTop: 300 } });
+  const restore = p.align({ entryId: '1-id', offset: 24 }, () => true);
+  await flush();
+  await p.onReaderScroll({ detail: { scrollTop: 500 } });
+  late.resolve({ ...frame, scrollTop: 300 });
+  await restore;
+  expect(p.data.scrollTop).toBe(526);
+  expect(500 + 50 - p.data.scrollTop).toBe(24);
 });

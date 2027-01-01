@@ -8,7 +8,7 @@ import {
   readerTextStyle,
   wxPreferenceStore,
 } from '../../reader/preferences.js';
-import { measureReader, scrollTopForTarget } from '../../reader/measure.js';
+import { fitPaperEnd, measureReader, scrollTopForTarget } from '../../reader/measure.js';
 import { pickReadingPosition, type ReadingPosition } from '../../reader/position.js';
 import {
   initialTodayState,
@@ -39,6 +39,8 @@ interface PendingRestore {
 
 interface DetailState extends ReaderPageState {
   pendingRestore: PendingRestore | null;
+  scrollTop: number;
+  scrollRevision: number;
   media: MediaController;
   mediaObserver: MediaVisibilityObserver;
   mediaWidth: number;
@@ -51,6 +53,8 @@ const stateOf = pageState<DetailState>(() => ({
   taskEpoch: 0,
   loaded: false,
   pendingRestore: null,
+  scrollTop: 0,
+  scrollRevision: 0,
   media: new MediaController(),
   mediaObserver: NOOP_MEDIA_OBSERVER,
   mediaWidth: 324,
@@ -68,10 +72,12 @@ export const page = registerPage({
   data: {
     height: 0,
     readerHeight: 0,
+    paperEnd: 24,
     retry: 'initial',
     day: '',
     anchor: '',
     target: '',
+    targetOffset: 0,
     scrollTop: 0,
     retryAnchor: '',
     retryOffset: 0,
@@ -89,6 +95,7 @@ export const page = registerPage({
     state.connection = null;
     state.accountKey = '';
     state.loaded = false;
+    state.scrollTop = 0;
     state.pendingRestore = null;
     state.media.setChangeListener((mediaId, mediaState) => {
       this.setData(mediaViewPatch(this.data.entryViews, mediaId, mediaState));
@@ -126,6 +133,7 @@ export const page = registerPage({
     state.mediaObserver.disconnect();
     state.mediaObserver = NOOP_MEDIA_OBSERVER;
     state.loaded = false;
+    state.scrollTop = 0;
     state.pendingRestore = null;
     this.setData({
       target: '',
@@ -150,6 +158,7 @@ export const page = registerPage({
     state.connection = null;
     state.accountKey = '';
     state.loaded = false;
+    state.scrollTop = 0;
     state.pendingRestore = null;
     this.setData({
       busy: false,
@@ -192,7 +201,7 @@ export const page = registerPage({
       await this.load('initial');
     } else {
       this.bindMediaObserver();
-      this.setData({ busy: false });
+      this.setData({ busy: false }, () => fitPaperEnd(this, () => id === state.sessionEpoch));
     }
   },
   onHide() {
@@ -218,7 +227,7 @@ export const page = registerPage({
   },
   async captureAnchor(): Promise<ReadingPosition | null> {
     try {
-      const measurement = await measureReader();
+      const measurement = await measureReader(stateOf(this).scrollTop);
       return pickReadingPosition(
         measurement.entries,
         measurement.viewportTop,
@@ -230,21 +239,26 @@ export const page = registerPage({
   },
   async align(position: ReadingPosition, isCurrent: () => boolean) {
     const state = stateOf(this);
-    state.pendingRestore = { position, isCurrent };
+    const pending = { position, isCurrent };
+    state.pendingRestore = pending;
     await nextTick();
-    if (!isCurrent()) return;
+    if (!isCurrent() || state.pendingRestore !== pending) return;
     if (await this.restoreAnchor(position, isCurrent)) {
       state.pendingRestore = null;
       return;
     }
     await nextTick();
-    if (!isCurrent()) return;
+    if (!isCurrent() || state.pendingRestore !== pending) return;
     if (await this.restoreAnchor(position, isCurrent)) {
       state.pendingRestore = null;
     }
   },
-  async onReaderScroll() {
+  async onReaderScroll(event?: { detail: { scrollTop: number } }) {
     const state = stateOf(this);
+    if (event) {
+      state.scrollRevision++;
+      state.scrollTop = event.detail.scrollTop;
+    }
     const pending = state.pendingRestore;
     if (pending === null) return;
     if (await this.restoreAnchor(pending.position, pending.isCurrent)) {
@@ -253,8 +267,10 @@ export const page = registerPage({
   },
   async restoreAnchor(position: ReadingPosition, isCurrent: () => boolean): Promise<boolean> {
     try {
-      const measurement = await measureReader();
-      if (!isCurrent()) return false;
+      const state = stateOf(this);
+      const revision = state.scrollRevision;
+      const measurement = await measureReader(state.scrollTop);
+      if (!isCurrent() || revision !== state.scrollRevision) return false;
       const next = scrollTopForTarget(measurement, position);
       if (next === null) return false;
       if (next === measurement.scrollTop) return true;
@@ -285,7 +301,7 @@ export const page = registerPage({
     const retryAnchor = direction === 'initial' ? this.data.retryAnchor : '';
     const retryOffset = direction === 'initial' ? this.data.retryOffset : 0;
     const requestAnchor = retryAnchor || anchor;
-    const retryPosition = retryAnchor === '' ? null : { entryId: retryAnchor, offset: retryOffset };
+
     const result = await connection.api.readDay({
       day,
       cursor,
@@ -295,6 +311,7 @@ export const page = registerPage({
     if (!result.ok) {
       if (result.error.code === 'NOT_FOUND') {
         state.loaded = false;
+        state.scrollTop = 0;
         this.setData({
           day: '',
           busy: false,
@@ -349,7 +366,7 @@ export const page = registerPage({
     let retryPatch: Partial<{ retryAnchor: string; retryOffset: number }> = {};
     if (direction === 'initial') {
       target = requestAnchor;
-      restore = retryPosition;
+      restore = target ? { entryId: target, offset: retryAnchor ? retryOffset : 0 } : null;
       retryPatch = { retryAnchor: '', retryOffset: 0 };
     } else if (failedSnapshot) {
       if (saved !== null) retryPatch = { retryAnchor: saved.entryId, retryOffset: saved.offset };
@@ -363,7 +380,6 @@ export const page = registerPage({
           view: next,
           error: next.pageError,
           retry: 'initial',
-          target: target ? 'entry-' + target : '',
           entryViews,
           ...retryPatch,
         },
@@ -372,12 +388,18 @@ export const page = registerPage({
     });
     if (!isCurrent()) return;
     this.bindMediaObserver();
+    // Preserve the captured offset on prepend. A search jump waits for layout below.
+    if ((direction !== 'initial' || retryAnchor) && target)
+      this.setData({ target: 'entry-' + target, targetOffset: -(restore?.offset ?? 0) });
     if (restore !== null) {
       await this.align(restore, isCurrent);
-      if (!isCurrent()) return;
     }
-    if (direction === 'initial') state.loaded = true;
-    this.setData({ busy: false });
+    if (!isCurrent()) return;
+    if (direction === 'initial') {
+      if (target && !retryAnchor) this.setData({ target: 'entry-' + target, targetOffset: 0 });
+      state.loaded = true;
+    }
+    this.setData({ busy: false }, () => fitPaperEnd(this, isCurrent));
   },
   onUnload() {
     const state = stateOf(this);
@@ -390,6 +412,7 @@ export const page = registerPage({
     state.connection = null;
     state.accountKey = '';
     state.loaded = false;
+    state.scrollTop = 0;
     state.pendingRestore = null;
   },
   async onMediaOpen(event: {

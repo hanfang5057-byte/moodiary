@@ -1,5 +1,5 @@
 <template name="header">
- <image wx:if="{{!hideRings}}" class="rings" src="/assets/rings.png"/>
+ <image class="rings" src="/assets/rings.png"/>
  <view id="day-head" class="day-head">
   <text class="number">{{label.number}}</text>
   <view wx:if="{{label}}"><view class="weekday">{{today?'今天 · ':''}}{{label.weekday}}</view><view class="month">{{label.month}}</view></view>

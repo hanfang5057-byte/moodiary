@@ -1,3 +1,4 @@
+@import '../../components/diary-paper/index.wxss';
 @import '../../reader/paper.wxss';
 .prefs-paper {
   padding-top: 43px;
