@@ -1,26 +1,3 @@
-.paper {
-  position: relative;
-  margin: 17px 14px 36px;
-  padding: 0 19px 24px;
-  box-sizing: border-box;
-  border-radius: 12px;
-  background: #fffef9;
-  color: #212923;
-  box-shadow:
-    0 2px 4px #183c3020,
-    0 5px 0 #f3f1e5,
-    0 8px 0 #e6e3d8,
-    0 11px 0 1px #aed0b9,
-    0 6px 0 2px #8bb59b,
-    0 13px 5px #183c3020;
-}
-.rings {
-  position: absolute;
-  top: -10px;
-  left: 7%;
-  width: 86%;
-  height: 30px;
-}
 .row,
 .day-head {
   display: flex;
@@ -460,52 +437,6 @@
   width: 36px;
   height: 36px;
 }
-.notebook {
-  position: relative;
-  width: 100%;
-}
-.backing {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  bottom: 0;
-}
-.reader {
-  position: relative;
-}
-.page-top,
-.entry,
-.placeholder {
-  position: relative;
-  margin: 0 14px;
-  padding-left: 19px;
-  padding-right: 19px;
-  background: #fffef9;
-}
 .page-top {
-  margin-top: 17px;
-  border-radius: 12px 12px 0 0;
   padding-bottom: 12px;
-}
-.reader-viewport {
-  position: absolute;
-  top: 17px;
-  left: 14px;
-  right: 14px;
-  overflow: hidden;
-  border-radius: 12px;
-}
-.notebook .page-top,
-.notebook .entry,
-.notebook .placeholder {
-  margin: 0;
-}
-.reader-rings {
-  position: absolute;
-  top: 7px;
-  left: 7%;
-  width: 86%;
-  height: 30px;
-  pointer-events: none;
 }

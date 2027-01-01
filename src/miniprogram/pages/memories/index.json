@@ -2,6 +2,7 @@
   "navigationStyle": "custom",
   "disableScroll": true,
   "usingComponents": {
+    "diary-paper": "../../components/diary-paper/index",
     "page-shell": "../../components/page-shell/index"
   }
 }

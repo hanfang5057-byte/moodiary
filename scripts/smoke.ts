@@ -146,7 +146,15 @@ for (const tab of appConfig.tabBar.list) {
   for (const icon of [tab.iconPath, tab.selectedIconPath])
     assert.ok(existsSync(join(root, icon)), icon);
 }
-// The paper backing is fixed. Neither reader may bounce away from it.
+for (const page of ['today', 'detail', 'memories', 'account']) {
+  const template = readFileSync(join(root, 'pages', page, 'index.wxml'), 'utf8');
+  assert.match(
+    template,
+    /<scroll-view[^>]*>\s*<diary-paper\b[^>]*>[\s\S]+<\/diary-paper>\s*<\/scroll-view>/,
+    page,
+  );
+  assert.ok(!template.includes('/assets/rings.png'), page);
+}
 for (const reader of ['today', 'detail']) {
   const template = readFileSync(join(root, 'pages', reader, 'index.wxml'), 'utf8');
   const scroll = template.match(/<scroll-view\b[^>]*>/)?.[0] ?? '';

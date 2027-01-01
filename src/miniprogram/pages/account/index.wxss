@@ -1,13 +1,8 @@
 @import '../../reader/paper.wxss';
-.account-paper {
-  padding-right: 0;
-  padding-bottom: 24px;
-  padding-left: 0;
-}
 .profile-header {
   position: relative;
   height: 132px;
-  margin: 34px 2px 0;
+  margin: 22px 2px 0;
 }
 .profile-art {
   position: absolute;

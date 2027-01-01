@@ -374,8 +374,10 @@ export const page = registerPage({
     this.bindMediaObserver();
     if (restore !== null) {
       await this.align(restore, isCurrent);
-      if (!isCurrent()) return;
+    } else if (direction === 'initial' && target) {
+      await this.restoreAnchor({ entryId: target, offset: 0 }, isCurrent);
     }
+    if (!isCurrent()) return;
     if (direction === 'initial') state.loaded = true;
     this.setData({ busy: false });
   },

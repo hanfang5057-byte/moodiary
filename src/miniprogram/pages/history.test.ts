@@ -1,3 +1,4 @@
+import * as measurement from '../reader/measure.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 import { page as calendar } from './memories/index.js';
 import { page as detail } from './detail/index.js';
@@ -1593,4 +1594,15 @@ it('discards a preview retry that resolves after switching months', async () => 
   retry.resolve(ok({ ...batch, items: [entry], total: 1 }));
   await showing;
   expect(p.data).toMatchObject({ month: '2026-11', day: '2026-11-01', count: 0, text: '' });
+});
+
+it('corrects a search jump that only reached the top of the paper', async () => {
+  vi.spyOn(measurement, 'measureReader').mockResolvedValue({
+    scrollTop: 0,
+    viewportTop: 100,
+    viewportBottom: 500,
+    entries: [{ id: '1-id', top: 680, bottom: 760 }],
+  });
+  const p = await openDetail({ day, anchor: '1-id' });
+  expect(p.data.scrollTop).toBe(580);
 });

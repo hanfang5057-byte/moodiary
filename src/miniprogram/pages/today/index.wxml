@@ -1,17 +1,14 @@
 <import src="../../reader/paper.wxml"/>
 <page-shell title="{{navTitle === '今天' ? '说一句日记' : navTitle}}">
  <view class="today">
-    <view class="notebook" style="height:{{scrollHeight}}px">
-     <view class="paper backing"><view wx:if="{{view.phase==='ready' && view.entries.length<=3}}" class="rules" style="{{textStyle}}"/></view>
-     <view class="reader-viewport" style="height:{{readerHeight}}px">
-<scroll-view
+    <scroll-view
       class="reader"
       scroll-y
       type="list"
       enhanced
       bounces="{{false}}"
       show-scrollbar="{{false}}"
-      style="height: {{readerHeight}}px;"
+      style="height: {{scrollHeight}}px;"
       scroll-top="{{scrollTop}}"
       scroll-into-view="{{scrollIntoView}}"
       lower-threshold="200"
@@ -20,8 +17,9 @@
       bindscrolltolower="onScrollToLower"
       bindscrolltoupper="onScrollToUpper"
     >
+<diary-paper min-height="{{readerHeight}}">
 <view class="page-top">
- <template is="header" data="{{label,today:true,hideRings:true}}"/></view>
+ <template is="header" data="{{label,today:true}}"/></view>
 <view wx:if="{{view.phase!=='ready'}}" class="placeholder">
  <template wx:if="{{view.phase === 'loading'}}" is="loading"/>
  <view wx:elif="{{view.phase === 'empty'}}" class="state">
@@ -38,10 +36,8 @@
   <view wx:if="{{view.loadingNewer}}" class="message">正在加载后面的记录…</view>
 
  </block>
+</diary-paper>
 </scroll-view>
-     </view>
- <image class="reader-rings" src="/assets/rings.png"/>
- </view>
 <view wx:if="{{view.pendingCount > 0}}" class="new-records" bindtap="onRefreshNew">{{view.pendingCount}} 条新记录 ↓</view>
 <view wx:if="{{view.pageError || view.changeError}}" class="refresh-toast">
  <text class="refresh-toast-text">{{view.pageError || view.changeError}}</text>
