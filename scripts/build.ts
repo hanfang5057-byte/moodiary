@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, extname, join } from 'node:path';
+import { dirname, extname, join, sep } from 'node:path';
 import { Rolldown } from 'vite-plus/pack';
 
 process.chdir(join(import.meta.dirname, '..'));
@@ -31,6 +31,21 @@ const clientAssets = new Set([
   '.woff',
   '.woff2',
 ]);
+// Skyline on Linux can drop imported rules. Expand local WXSS in cascade order.
+function bundleWxss(file: string, ancestors: readonly string[] = []): string {
+  if (ancestors.includes(file)) throw new Error('Circular WXSS import: ' + file);
+  return readFileSync(file, 'utf8').replace(
+    /^[ \t]*@import\s+(['"])([^'"]+\.wxss)\1\s*;/gm,
+    (_, _quote: string, specifier: string) => {
+      const target = join(specifier.startsWith('/') ? 'src/miniprogram' : dirname(file), specifier);
+      if (!target.startsWith(join('src', 'miniprogram') + sep)) {
+        throw new Error('WXSS import outside miniprogram: ' + specifier);
+      }
+      return bundleWxss(target, [...ancestors, file]);
+    },
+  );
+}
+
 rmSync('dist', { recursive: true, force: true });
 const makers = 'dist/makers';
 mkdirSync(join(makers, 'src/db/migrations'), { recursive: true });
@@ -66,7 +81,11 @@ for (const directory of ['miniprogram', 'cloud-functions/api', 'db/migrations'])
         : directory === 'db/migrations' && file.endsWith('.sql')
     ) {
       mkdirSync(dirname(output), { recursive: true });
-      copyFileSync(input, output);
+      if (client && file.endsWith('.wxss')) {
+        writeFileSync(output, bundleWxss(input));
+      } else {
+        copyFileSync(input, output);
+      }
     }
   }
 }
