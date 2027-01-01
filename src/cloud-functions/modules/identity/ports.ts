@@ -41,7 +41,9 @@ export interface IdentityStore {
   summary(accountKey: string): Promise<Result<AccountSummary, ErrorCode>>;
 }
 
-export type Principal = AccountSession;
+export interface Principal extends AccountSession {
+  readonly committedSeq?: number | undefined;
+}
 
 export interface IdentityDeps {
   readonly appId: string;

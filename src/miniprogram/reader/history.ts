@@ -14,7 +14,7 @@ export interface ReaderConnection {
 export async function connect(): Promise<ApiResult<ReaderConnection>> {
   if (!SERVICE_API_BASE) return err(authFailure('UNAVAILABLE'));
   const api = createApiClient({ baseUrl: SERVICE_API_BASE });
-  const session = await openSession(api);
+  const session = await openSession(api, true);
   if (!session.ok) return session;
   api.setToken(session.value.token);
   return ok({ api, accountKey: session.value.accountKey });

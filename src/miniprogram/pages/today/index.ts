@@ -1,5 +1,6 @@
-import { dateLabel } from '../../reader/date.js';
+import { beijingDay, dateLabel } from '../../reader/date.js';
 import { SERVICE_API_BASE } from '../../config.js';
+import { readerGeneration } from '../../api-state.js';
 import { openSession } from '../../auth.js';
 import { createApiClient } from '../../api-client.js';
 import { readPageShellLayout } from '../../layout.js';
@@ -55,6 +56,7 @@ interface TodayPageInstance {
   setData(patch: Record<string, unknown>, callback?: () => void): void;
 }
 
+let generation = 0;
 let controller: TodayController | null = null;
 let initialized = false;
 let visible = false;
@@ -214,7 +216,8 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
   const api = createApiClient({
     baseUrl: SERVICE_API_BASE,
   });
-  const opened = await openSession(api);
+  generation = readerGeneration();
+  const opened = await openSession(api, true);
   if (epoch !== pageEpoch) {
     return;
   }
@@ -230,7 +233,7 @@ async function bootstrap(page: TodayPageInstance): Promise<void> {
     positions: wxPositionStore,
   });
   controller = source;
-  const state = await source.start(session);
+  const state = await source.start(session, beijingDay());
   if (epoch !== pageEpoch) {
     source.forgetSession();
     return;
@@ -264,9 +267,11 @@ function startPolling(page: TodayPageInstance): void {
     }
     const epoch = pageEpoch;
     polling = true;
-    source
-      .onForeground()
+    const stateBefore = source.getState();
+    const check = source.onForeground(beijingDay());
+    check
       .then(async (state) => {
+        if (state === stateBefore) return;
         await applyRequestResult(page, { controller: source, epoch }, state);
       })
       .catch(() => undefined)
@@ -343,7 +348,7 @@ Page({
     const scrollHeight = Math.max(MIN_READER_HEIGHT, layout.contentHeight);
     this.setData({
       // The session supplies the authoritative date. Show Beijing time while it opens.
-      label: dateLabel(new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)),
+      label: dateLabel(beijingDay()),
       scrollHeight,
       readerHeight: scrollHeight - NOTEBOOK_VERTICAL_INSET,
     });
@@ -351,14 +356,20 @@ Page({
   },
   async onShow() {
     visible = true;
-    if (!initialized) {
+    if (generation !== readerGeneration()) {
+      controller?.forgetSession();
+      lastScrollNonce = 0;
+      controller = null;
+      await bootstrap(this);
       return;
     }
+    if (!initialized) return;
     const epoch = pageEpoch;
     const request = beginControllerRequest();
     if (request !== null) {
-      const state = await request.controller.onForeground();
-      await applyRequestResult(this, request, state);
+      const previous = request.controller.getState();
+      const state = await request.controller.onForeground(beijingDay());
+      if (state !== previous) await applyRequestResult(this, request, state);
     }
     if (epoch === pageEpoch) {
       startPolling(this);

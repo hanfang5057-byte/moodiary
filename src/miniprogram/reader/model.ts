@@ -214,6 +214,8 @@ export function applyNewer(state: TodayState, response: DayReadResponse): TodayS
 }
 
 export function applyChanges(state: TodayState, changes: DayChangesResponse): TodayState {
+  if (state.pendingCount === changes.addedCount && state.pendingFirstId === changes.firstAddedId)
+    return state;
   if (changes.addedCount === 0) {
     return { ...state, pendingCount: 0, pendingFirstId: null };
   }

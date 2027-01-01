@@ -157,6 +157,7 @@ beforeEach(() => {
   }
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -278,6 +279,7 @@ it('keeps calendar selection, marks and previews across navigation and midnight'
   reply('day', ok({ ...batch, items: [], total: 0 }));
   await p.onDay({ currentTarget: { dataset: { day } } });
   expect(p.data.text).toBe('');
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T00:00:00Z'));
   reply('account', ok({ ...user, today: '2026-12-28' }));
   await p.onShow();
   expect(p.data.today).toBe('2026-12-28');
@@ -1422,4 +1424,95 @@ it('handles detail media previews, audio controls and nearby-entry loading', asy
   p.onAudioSpeed({ currentTarget: { dataset: { mediaId: 'media-audio' } } });
   p.onHide();
   p.onUnload();
+});
+
+it('starts a known preview alongside marks and keeps it visible during refresh', async () => {
+  const p = mount(calendar);
+  const marks = deferReply('month');
+  const showing = p.onShow();
+  await flush();
+  expect(client(0).readDay).toHaveBeenCalledTimes(1);
+  marks.resolve(ok({ days: [] }));
+  await showing;
+  const next = deferReply('month');
+  const refresh = p.onShow();
+  await flush();
+  expect(p.data.busy).toBe(false);
+  expect(p.data.text).toBe(entry.text);
+  expect(p.data.cells.length).toBeGreaterThan(0);
+  next.resolve(ok({ days: [] }));
+  await refresh;
+});
+
+it('runs a confirmed search after login unless edited', async () => {
+  const p = mount(search);
+  p.onLoad();
+  const showing = p.onShow();
+  p.onInput({ detail: { value: 'abc' } });
+  await p.submit();
+  await showing;
+  expect(client(0).searchEntries).toHaveBeenCalledTimes(1);
+  const returning = p.onShow();
+  await p.submit();
+  p.clear();
+  await returning;
+  expect(client(1).searchEntries).not.toHaveBeenCalled();
+});
+
+it('uses the current selection without an account request until the date changes', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-27T15:59:59Z'));
+  const p = await openCalendar();
+  await p.onShow();
+  expect(client(1).readAccount).not.toHaveBeenCalled();
+  expect(client(1).readMonth).toHaveBeenCalledTimes(1);
+  expect(client(1).readDay).toHaveBeenCalledTimes(1);
+  clock.mockReturnValue(Date.parse('2026-12-27T16:00:00Z'));
+  reply('account', ok({ ...user, today: '2026-12-28' }));
+  await p.onShow();
+  expect(client(2).readAccount).toHaveBeenCalledTimes(1);
+  expect(p.data.today).toBe('2026-12-28');
+});
+it('renders a cached month immediately, refreshes the latest mark and skips empty previews', async () => {
+  const p = await openCalendar();
+  reply('month', ok({ days: [] }));
+  await p.onPrev();
+  expect(client(0).readDay).toHaveBeenCalledTimes(1);
+  expect(p.data.count).toBe(0);
+  const gate = deferReply('month');
+  const pending = p.onNext();
+  expect(p.data.cells.some((c) => c.day === day && c.marked)).toBe(true);
+  expect(p.data.text).toBe(entry.text);
+  expect(p.data.busy).toBe(false);
+  const newer = '2026-12-26';
+  reply('day', ok({ ...batch, items: [{ ...entry, day: newer, text: 'new' }] }));
+  gate.resolve(ok({ days: [{ day: newer, count: 1 }] }));
+  await pending;
+  expect(p.data).toMatchObject({ day: newer, text: 'new', count: 1 });
+});
+
+it('refreshes a cached preview in parallel, evicts old months and clears on account change', async () => {
+  const p = await openCalendar();
+  reply('month', ok({ days: [] }));
+  await p.onPrev();
+  const pending = deferReply('month');
+  const next = p.onNext();
+  expect(client(0).readDay).toHaveBeenCalledTimes(2);
+  expect(p.data.text).toBe(entry.text);
+  pending.resolve(ok({ days: [{ day, count: 1 }] }));
+  await next;
+  for (let i = 0; i < 3; i++) {
+    reply('month', ok({ days: [] }));
+    await p.onPrev();
+  }
+  const evicted = p.loadMonth('2026-12');
+  expect(p.data.cells).toHaveLength(0);
+  expect(p.data.text).toBe('');
+  await evicted;
+  login.mockResolvedValueOnce(ok({ token: 'tb', accountKey: 'acc-b' }));
+  reply('account', ok({ ...user, latestDay: '2026-11-05' }));
+  await p.onShow();
+  const another = p.onNext();
+  expect(p.data.cells).toHaveLength(0);
+  expect(p.data.text).toBe('');
+  await another;
 });

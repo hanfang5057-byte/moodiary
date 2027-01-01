@@ -45,6 +45,7 @@ export class TodayController {
   private session: SessionResponse | null = null;
   private accountKey: string | null = null;
   private epoch = 0;
+  private changeFailure: TodayState | null = null;
 
   constructor(deps: TodayDeps) {
     this.deps = deps;
@@ -78,15 +79,18 @@ export class TodayController {
     return this.commit(pageFailure(this.state, failureMessage(failure)));
   }
 
-  async start(session: SessionResponse): Promise<TodayState> {
+  async start(session: SessionResponse, localDay = session.today): Promise<TodayState> {
     this.session = session;
     this.accountKey = session.accountKey;
     this.deps.api.setToken(session.token);
+    this.changeFailure = null;
     this.state = {
       ...initialTodayState(),
       day: session.today,
     };
-    return this.loadInitial(session);
+    return localDay === session.today
+      ? this.loadDay(session, session.today)
+      : this.loadInitial(session);
   }
 
   async retry(): Promise<TodayState> {
@@ -141,11 +145,12 @@ export class TodayController {
     return this.commit(loadedState(this.state, result.value));
   }
 
-  async onForeground(): Promise<TodayState> {
+  async onForeground(localDay?: string): Promise<TodayState> {
     const session = this.session;
     if (session === null) {
       return this.state;
     }
+    if (localDay === this.state.day && this.state.version !== null) return this.checkChanges();
     const epoch = this.epoch;
     const account = await this.deps.api.readAccount();
     if (epoch !== this.epoch) {
@@ -224,9 +229,17 @@ export class TodayController {
       if (result.error.code === 'SESSION_EXPIRED') {
         return this.expireSession();
       }
-      return this.state;
+      const failed = this.failPage(result.error);
+      this.changeFailure = failed;
+      return failed;
     }
-    return this.commit(applyChanges(this.state, result.value));
+    const failure = this.changeFailure;
+    this.changeFailure = null;
+    const next = applyChanges(this.state, result.value);
+    if (failure !== this.state || next.pageError === '') {
+      return this.commit(next);
+    }
+    return this.commit({ ...next, pageError: '' });
   }
 
   async refreshNew(): Promise<TodayState> {
@@ -272,6 +285,7 @@ export class TodayController {
 
   forgetSession(): void {
     this.session = null;
+    this.changeFailure = null;
     this.deps.api.setToken('');
     this.epoch += 1;
   }

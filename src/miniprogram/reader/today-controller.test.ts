@@ -144,7 +144,7 @@ function create() {
   };
 }
 
-it('loads today from the account and keeps the base state on failure', async () => {
+it('loads today from the session and keeps the base state on failure', async () => {
   const { controller, state } = create();
   expect(await controller.retry()).toMatchObject({
     phase: 'blocked',
@@ -152,6 +152,7 @@ it('loads today from the account and keeps the base state on failure', async () 
   });
 
   const loaded = await controller.start(session);
+  expect(state.accountCalls).toBe(0);
   expect(state.token).toBe('reader-token');
   expect(state.dayRequests).toStrictEqual([{ day: '2026-12-28', limit: TODAY_PAGE_SIZE }]);
   expect(loaded).toMatchObject({
@@ -213,11 +214,13 @@ it('reports account and anchor failures without exposing stale entries', async (
 
   const accountFailure = create();
   accountFailure.state.account = () => Promise.resolve(fail('UNAVAILABLE'));
-  expect(await accountFailure.controller.start(session)).toMatchObject({ phase: 'error' });
+  expect(await accountFailure.controller.start(session, '2026-12-29')).toMatchObject({
+    phase: 'error',
+  });
   accountFailure.state.account = () => Promise.resolve(fail('UNAVAILABLE'));
   expect(await accountFailure.controller.onForeground()).toMatchObject({ phase: 'error' });
   accountFailure.state.account = () => Promise.resolve(fail('SESSION_EXPIRED'));
-  expect(await accountFailure.controller.start(session)).toMatchObject({
+  expect(await accountFailure.controller.start(session, '2026-12-29')).toMatchObject({
     phase: 'blocked',
     authExpired: true,
   });
@@ -234,7 +237,7 @@ it('drops stale account and day responses after a session or page change', async
   const staleAccount = create();
   const accountGate = deferred<ApiResult<AccountResponse>>();
   staleAccount.state.account = () => accountGate.promise;
-  const pendingStart = staleAccount.controller.start(session);
+  const pendingStart = staleAccount.controller.start(session, '2026-12-29');
   staleAccount.controller.forgetSession();
   accountGate.resolve(ok(account));
   expect(await pendingStart).toMatchObject({ phase: 'loading' });
@@ -292,7 +295,20 @@ it('updates on foreground, refreshes the account and detects new records', async
     sinceVersion: 'v_7',
   });
   state.changes = () => Promise.resolve(fail('UNAVAILABLE'));
-  expect(await controller.checkChanges()).toMatchObject({ pendingCount: 1 });
+  const failedChanges = await controller.checkChanges();
+  expect(failedChanges).toMatchObject({
+    pendingCount: 1,
+    pageError: '网络暂时不可用，请稍后重试。',
+  });
+  expect(failedChanges.entries.map((item) => item.entryId)).toStrictEqual(['e2', 'e3']);
+  state.changes = () => Promise.resolve(ok({ addedCount: 1, firstAddedId: 'e4', version: 'v_8' }));
+  const recoveredChanges = await controller.checkChanges();
+  expect(recoveredChanges).toMatchObject({
+    pendingCount: 1,
+    pendingFirstId: 'e4',
+    pageError: '',
+  });
+  expect(recoveredChanges).not.toBe(failedChanges);
   state.changes = () => Promise.resolve(fail('SESSION_EXPIRED'));
   expect(await controller.checkChanges()).toMatchObject({
     phase: 'blocked',

@@ -1,3 +1,4 @@
+import { clearReaderSession } from '../../api-state.js';
 import { afterAll, beforeEach, expect, it, vi } from 'vite-plus/test';
 import { z } from 'zod';
 import type { Entry } from '../../../shared/contracts/journal.js';
@@ -304,6 +305,8 @@ async function flush(): Promise<void> {
 
 beforeEach(async () => {
   vi.restoreAllMocks();
+  clearReaderSession();
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T06:00:00Z'));
   if (page !== undefined && activeContext !== null) {
     await page.onUnload.call(activeContext);
   }
@@ -393,13 +396,14 @@ it('reads today, restores targets, polls new records', async () => {
   expect(context.data.view.entries.map((item) => item.entryId)).toStrictEqual(['e2', 'e3']);
   expect(requests.map((request) => new URL(request.url).pathname)).toStrictEqual([
     '/api/v1/session',
-    '/api/v1/account',
     '/api/v1/days/read',
   ]);
   expect([...storage.keys()].some((key) => key.includes('session'))).toBe(false);
   expect(intervalCallback).not.toBeNull();
 
+  const beforeReturn = requests.length;
   await page.onShow.call(context);
+  expect(requests.length - beforeReturn).toBe(1);
   expect(requests.at(-1)?.url).toContain('/api/v1/days/changes');
   await page.onReaderScroll.call(context, { detail: { scrollTop: 40 } });
   expect(context.data.navTitle).toBe('今天');
@@ -535,9 +539,9 @@ it('reads today, restores targets, polls new records', async () => {
   poll();
   await flush();
   expect(requests.slice(beforeFailedPoll).map((r) => new URL(r.url).pathname)).toStrictEqual([
-    '/api/v1/account',
     '/api/v1/days/changes',
   ]);
+  expect(context.data.view.entries.map((item) => item.entryId)).toStrictEqual(['e2', 'e3']);
   changesThrows = false;
   changesReply = (options) =>
     options.success({
@@ -560,7 +564,7 @@ it('reads today, restores targets, polls new records', async () => {
   pollAfterHide();
   expect(requests.length).toBe(requestsAfterHide);
 
-  accountReply = (options) =>
+  changesReply = (options) =>
     options.success({
       statusCode: 401,
       data: {
@@ -599,7 +603,6 @@ it('keeps credentials out of storage and keeps an unrendered scroll target pendi
   expect(context.data.view.phase).toBe('ready');
   expect(requests.map((request) => new URL(request.url).pathname)).toStrictEqual([
     '/api/v1/session',
-    '/api/v1/account',
     '/api/v1/days/read',
   ]);
   expect([...storage.keys()].some((key) => key.includes('session'))).toBe(false);
@@ -723,6 +726,7 @@ it('discards foreground and retry responses after unload', async () => {
   accountReply = (options) => {
     pendingAccount.value = options;
   };
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-29T00:00:00Z'));
   const foreground = page.onShow.call(first);
   await flush();
   if (pendingAccount.value === null) {
@@ -785,6 +789,7 @@ it('discards bootstrap results after unload during session or account startup', 
   accountReply = (options) => {
     pendingAccount.value = options;
   };
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-29T00:00:00Z'));
   const loadingSecond = page.onLoad.call(second);
   await flush();
   if (pendingAccount.value === null) {
@@ -1185,4 +1190,69 @@ it('ignores a stale render callback and media state after page replacement', asy
   } finally {
     vi.stubGlobal('wx', fakeWx);
   }
+});
+
+it('polls only changes and skips unchanged renders until Beijing midnight', async () => {
+  if (!page) throw new Error('missing page');
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-28T15:59:59Z'));
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  const render = vi.spyOn(c, 'setData');
+  requests = [];
+  intervalCallback?.();
+  await flush();
+  expect(requests.map((r) => new URL(r.url).pathname)).toEqual(['/api/v1/days/changes']);
+  expect(render).not.toHaveBeenCalled();
+  now.mockReturnValue(Date.parse('2026-12-28T16:00:00Z'));
+  intervalCallback?.();
+  await flush();
+  expect(requests[1]?.url).toContain('/api/v1/account');
+  await page.onHide.call(c);
+  clearReaderSession();
+  requests = [];
+  await page.onShow.call(c);
+  expect(requests[0]?.url).toContain('/api/v1/session');
+});
+
+it('restarts a login interrupted by backgrounding before initialization', async () => {
+  if (!page) throw new Error('missing page');
+  const c = makeContext();
+  activeContext = c;
+  const held: RequestOptions[] = [];
+  sessionReply = (o) => {
+    held.push(o);
+  };
+  const loading = page.onLoad.call(c);
+  await flush();
+  clearReaderSession();
+  sessionReply = (o) => o.success({ statusCode: 200, data: sessionResponse });
+  await page.onShow.call(c);
+  held[0]?.success({ statusCode: 200, data: sessionResponse });
+  await loading;
+  expect(c.data.view.phase).toBe('ready');
+});
+
+it('surfaces a change polling failure without dropping loaded entries', async () => {
+  if (!page) throw new Error('missing page');
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  const poll = intervalCallback;
+  if (poll === null) throw new Error('polling was not scheduled');
+  requests = [];
+  changesReply = (options) =>
+    options.success({
+      statusCode: 503,
+      data: { error: { code: 'UNAVAILABLE', retryable: true }, requestId: 'req_1' },
+    });
+  poll();
+  await flush();
+  expect(requests.map((r) => new URL(r.url).pathname)).toStrictEqual(['/api/v1/days/changes']);
+  expect(c.data.view.pageError).toContain('网络');
+  expect(c.data.view.entries.map((item) => item.entryId)).toStrictEqual(['e2', 'e3']);
 });

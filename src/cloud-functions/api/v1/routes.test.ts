@@ -208,8 +208,7 @@ it('reads month marks through the authenticated reading route', async () => {
 it('reads a day window through the shared reading contract', async () => {
   const storedItems = fixtures.dayReadResponse.items.map((item) => ({ ...item, seq: 7 }));
   const calls = stubFetch(
-    Response.json(userSession),
-    Response.json(7),
+    Response.json({ ...userSession, committedSeq: 7 }),
     Response.json({ items: storedItems, total: 1, hasBefore: false, hasAfter: false }),
   );
   const response = await readPost(
@@ -219,8 +218,7 @@ it('reads a day window through the shared reading contract', async () => {
   const expected = { ...fixtures.dayReadResponse, after: null };
   expect(dayReadResponseSchema.parse(await response.json())).toStrictEqual(expected);
   expect(calls.map((call) => call.url)).toStrictEqual([
-    'https://db.example.test/rest/v1/rpc/p1_session_lookup',
-    'https://db.example.test/rest/v1/rpc/p1_committed_seq',
+    'https://db.example.test/rest/v1/rpc/p1_read_session',
     'https://db.example.test/rest/v1/rpc/p1_day_window',
   ]);
 });
@@ -245,8 +243,7 @@ it('reads day changes through the shared reading contract', async () => {
 it('searches through the shared reading contract', async () => {
   const storedItems = fixtures.searchResponse.items.map((item) => ({ ...item, seq: 7 }));
   const calls = stubFetch(
-    Response.json(userSession),
-    Response.json(7),
+    Response.json({ ...userSession, committedSeq: 7 }),
     Response.json({ items: storedItems, hasMore: false }),
   );
   const response = await searchPost(
@@ -254,7 +251,14 @@ it('searches through the shared reading contract', async () => {
   );
   expect(response.status).toBe(200);
   expect(searchResponseSchema.parse(await response.json())).toStrictEqual(fixtures.searchResponse);
-  expect(calls[2]?.url).toBe('https://db.example.test/rest/v1/rpc/p1_search');
+  expect(calls.map((c) => c.url)).toEqual([
+    'https://db.example.test/rest/v1/rpc/p1_read_session',
+    'https://db.example.test/rest/v1/rpc/p1_search',
+  ]);
+  const searchBody = calls[1]?.init?.body;
+  expect(typeof searchBody === 'string' ? JSON.parse(searchBody) : null).toMatchObject({
+    p_snapshot: 7,
+  });
 });
 
 it('rejects malformed requests before calling the server', async () => {

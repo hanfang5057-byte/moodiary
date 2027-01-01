@@ -56,6 +56,7 @@ export function readBearerToken(authorization: string | null): string | null {
 function toPrincipal(session: StoredSession): Principal {
   return {
     accountKey: session.accountKey,
+    ...(session.committedSeq === undefined ? {} : { committedSeq: session.committedSeq }),
     zone: DEFAULT_TIME_ZONE,
   };
 }

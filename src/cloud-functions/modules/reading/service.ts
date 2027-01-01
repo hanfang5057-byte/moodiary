@@ -50,7 +50,7 @@ export async function readMonth(
 
 export async function readDay(
   deps: ReadingDeps,
-  principal: Pick<Principal, 'accountKey'>,
+  principal: Pick<Principal, 'accountKey' | 'committedSeq'>,
   input: DayReadRequest,
 ): Promise<Result<DayReadResponse, ErrorCode>> {
   const limit = input.limit ?? DEFAULT_PAGE_SIZE;
@@ -76,6 +76,8 @@ export async function readDay(
       time: payload.time,
       seq: payload.seq,
     };
+  } else if (principal.committedSeq !== undefined) {
+    snapshotSeq = principal.committedSeq;
   } else {
     const version = await deps.store.currentVersion(principal.accountKey);
     if (!version.ok) {
@@ -152,7 +154,7 @@ export async function readDayChanges(
 
 export async function searchEntries(
   deps: ReadingDeps,
-  principal: Pick<Principal, 'accountKey'>,
+  principal: Pick<Principal, 'accountKey' | 'committedSeq'>,
   input: SearchRequest,
 ): Promise<Result<SearchResponse, ErrorCode>> {
   const limit = input.limit ?? DEFAULT_PAGE_SIZE;
@@ -179,6 +181,8 @@ export async function searchEntries(
       time: payload.time,
       seq: payload.seq,
     };
+  } else if (principal.committedSeq !== undefined) {
+    snapshotSeq = principal.committedSeq;
   } else {
     const version = await deps.store.currentVersion(principal.accountKey);
     if (!version.ok) {

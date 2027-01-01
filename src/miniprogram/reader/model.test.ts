@@ -136,6 +136,7 @@ it('loads older and newer windows without duplicates and rejects mixed snapshots
 
 it('tracks new records against the reading snapshot and resets after refresh', () => {
   const ready = loadedState(initialTodayState(), response([entry('e1')]));
+  expect(applyChanges(ready, { addedCount: 0, firstAddedId: null, version: 'v_8' })).toBe(ready);
   const pending = applyChanges(ready, {
     addedCount: 2,
     firstAddedId: 'e2',

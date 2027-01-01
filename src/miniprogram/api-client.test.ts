@@ -186,3 +186,23 @@ it('propagates the request id only when the response header is present', async (
     value: fixtures.accountResponse,
   });
 });
+
+it('coalesces simultaneous account reads only for the same service and token', async () => {
+  const first = createApiClient({ baseUrl: 'https://one.test' });
+  const second = createApiClient({ baseUrl: 'https://one.test' });
+  const third = createApiClient({ baseUrl: 'https://two.test' });
+  first.setToken('same');
+  second.setToken('same');
+  third.setToken('same');
+  let calls = 0;
+  respond = (options) => {
+    calls++;
+    options.success({ statusCode: 200, data: fixtures.accountResponse });
+  };
+  const reads = [first.readAccount(), second.readAccount(), third.readAccount()];
+  second.setToken('other');
+  await Promise.all([...reads, second.readAccount()]);
+  expect(calls).toBe(3);
+  await first.readAccount();
+  expect(calls).toBe(4);
+});
