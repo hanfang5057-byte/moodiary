@@ -61,7 +61,7 @@ export function failureMessage(failure: ApiFailure): string {
       return '当前账户未获授权，暂时无法读取日记。';
     case 'UNAVAILABLE':
     case 'RATE_LIMITED':
-      return '网络暂时不可用，请稍后重试。';
+      return '请检查网络连接后重试。';
     case 'CURSOR_STALE':
       return '内容已变化，请重新加载。';
     case 'NOT_FOUND':
@@ -247,7 +247,7 @@ export function formatDayHeading(day: string): string {
   if (month === '' || date === '') {
     return day;
   }
-  return `${Number(month)}月${Number(date)}日`;
+  return `${Number(month)} 月 ${Number(date)} 日`;
 }
 
 export function todayNavigationTitle(day: string, scrolledPastHeader: boolean): string {

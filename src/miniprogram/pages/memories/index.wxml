@@ -18,12 +18,12 @@
  </view>
  </block>
  <view wx:if="{{busy}}" class="message center">正在翻阅…</view>
- <view wx:elif="{{error}}" class="center"><view class="message">{{error}}</view><view class="action" bindtap="onRetry">重新加载</view></view>
+ <view wx:elif="{{error}}" class="center"><view class="message">暂时无法读取当天的日记</view><view class="action action-wide" bindtap="onRetry">重新加载</view></view>
  <block wx:else>
- <view class="row summary">{{caption}}<text class="count">{{count}} 条记录</text></view>
+ <view class="row summary"><view class="summary-date"><text class="summary-day">{{dateText}}</text><text class="summary-weekday">{{weekday}}</text></view><text wx:if="{{count}}" class="count">{{count}} 条记录</text></view>
  <navigator wx:if="{{count}}" url="/pages/detail/index?day={{day}}">
  <view class="time">{{timeLabel}}</view><view class="body excerpt">{{text}}</view><view class="link">查看当天日记 〉</view>
  </navigator>
- <view wx:else class="center"><view class="message">这一天还没有记录</view><view class="action" data-day="{{today}}" bindtap="goToday">回到今天</view></view>
+ <view wx:else class="center"><view class="message empty-message">这一天没有记录</view><view class="action action-wide" data-day="{{today}}" bindtap="goToday">回到今天</view></view>
  </block>
 </view></scroll-view></page-shell>

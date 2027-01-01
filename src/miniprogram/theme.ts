@@ -1,4 +1,5 @@
-export type FontPresetId = 'small' | 'standard' | 'large' | 'xlarge';
+export const FONT_PRESET_IDS = ['small', 'standard', 'large', 'xlarge'] as const;
+export type FontPresetId = (typeof FONT_PRESET_IDS)[number];
 
 export interface FontPreset {
   readonly label: string;
@@ -18,7 +19,7 @@ export const THEME_VARIABLES = {
   '--ld-sheet': '#fffef9',
   '--ld-sheet-raised': '#fffdf8',
   '--ld-ink': '#212923',
-  '--ld-ink-soft': '#656f69',
+  '--ld-ink-soft': '#68746d',
   '--ld-ink-muted': '#857e70',
   '--ld-ink-faint': '#948b7b',
   '--ld-green': '#446f59',
@@ -35,6 +36,10 @@ export function buildThemeVariables(): string {
   return Object.entries(THEME_VARIABLES)
     .map(([name, value]) => `${name}: ${value};`)
     .join(' ');
+}
+
+export function isFontPresetId(value: string): value is FontPresetId {
+  return value === 'small' || value === 'standard' || value === 'large' || value === 'xlarge';
 }
 
 export function buildReaderTextStyle(

@@ -3,7 +3,11 @@ import { daySchema } from '../../../shared/datetime.js';
 import { entryIdSchema } from '../../../shared/contracts/journal.js';
 import { dateLabel } from '../../reader/date.js';
 import { readPageShellLayout } from '../../layout.js';
-import { buildReaderTextStyle, FONT_PRESETS } from '../../theme.js';
+import {
+  DEFAULT_READER_PREFERENCES,
+  readerTextStyle,
+  wxPreferenceStore,
+} from '../../reader/preferences.js';
 import { measureReader, scrollTopForTarget } from '../../reader/measure.js';
 import { pickReadingPosition, type ReadingPosition } from '../../reader/position.js';
 import {
@@ -27,7 +31,6 @@ import {
 } from '../../reader/media.js';
 
 type Direction = 'initial' | 'before' | 'after';
-const preset = FONT_PRESETS.standard;
 
 interface PendingRestore {
   readonly position: ReadingPosition;
@@ -76,7 +79,7 @@ export const page = registerPage({
     view: initialTodayState(),
     error: '',
     busy: false,
-    textStyle: buildReaderTextStyle(preset.fontSize, preset.lineHeight, true),
+    textStyle: readerTextStyle(DEFAULT_READER_PREFERENCES),
     entryViews: [] as EntryMediaView[],
   },
   onLoad(options: Record<string, string | undefined>) {
@@ -183,6 +186,8 @@ export const page = registerPage({
     if (changed) this.clearView();
     state.connection = connection;
     state.media.setApi(connection.api);
+    const textStyle = readerTextStyle(wxPreferenceStore.read(connection.accountKey));
+    if (textStyle !== this.data.textStyle) this.setData({ textStyle });
     if (!sameAccount || !state.loaded) {
       await this.load('initial');
     } else {

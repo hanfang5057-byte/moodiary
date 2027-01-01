@@ -54,6 +54,10 @@ export function caption(day: string) {
   return formatDayHeading(day) + ' · ' + dateLabel(day).weekday;
 }
 
+export function searchCaption(day: string) {
+  return dateLabel(day).month + ' ' + dateLabel(day).number + ' 日 · ' + dateLabel(day).weekday;
+}
+
 export function grid(month: string, days: readonly { day: string }[]) {
   const first = new Date(month + '-01T00:00:00Z');
   const offset = (first.getUTCDay() + 6) % 7;
