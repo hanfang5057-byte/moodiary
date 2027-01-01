@@ -2,6 +2,7 @@ import type { Entry } from '../../shared/contracts/journal.js';
 import type { Media, MediaVariant } from '../../shared/contracts/media.js';
 import type { ErrorCode } from '../../shared/errors.js';
 import type { ApiResult, DownloadedMedia } from '../api-client.js';
+import { entryTimeLabel } from './date.js';
 
 export type MediaPhase = 'idle' | 'loading' | 'ready' | 'error' | 'unavailable';
 
@@ -126,6 +127,7 @@ export interface ImageTileView extends MediaItemView {
 }
 
 export interface EntryMediaView extends Omit<Entry, 'media'> {
+  readonly timeLabel: string;
   readonly images: ImageTileView[];
   readonly others: MediaItemView[];
   readonly allMedia: MediaItemView[];
@@ -196,6 +198,7 @@ export function toEntryMediaView(
   }));
   return {
     ...entry,
+    timeLabel: entryTimeLabel(entry.time),
     images,
     others: items.filter((item) => item.kind !== 'image'),
     allMedia: items,

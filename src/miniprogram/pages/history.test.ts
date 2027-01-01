@@ -262,7 +262,13 @@ it('reads account, clears stale overview on failure and ignores superseded respo
 it('keeps calendar selection, marks and previews across navigation and midnight', async () => {
   const p = await openCalendar();
   expect(client(0).token).toBe('t');
-  expect(p.data).toMatchObject({ day, caption: '12月24日 · 星期四', text: entry.text, count: 1 });
+  expect(p.data).toMatchObject({
+    day,
+    caption: '12月24日 · 星期四',
+    timeLabel: '记录于 08:12',
+    text: entry.text,
+    count: 1,
+  });
   expect(p.data.cells.filter((c) => c.marked)).toEqual([{ day, number: 24, marked: true }]);
   const dayCalls = client(0).readDay.mock.calls.length;
   await p.onNext();
@@ -436,6 +442,7 @@ it('retains search input, paginates, resets stale cursors and cancels cleared re
   reply('search', ok({ items: [entry], next: 'cursor' }));
   await p.submit();
   expect(p.data.input).toBe('白色狗');
+  expect(p.data.rows[0]?.timeLabel).toBe('记录于 08:12');
   expect(p.data.rows[0]?.parts[1]?.hit).toBe(true);
   expect(p.data.rows[0]?.url).toBe('/pages/detail/index?day=2026-12-24&anchor=1-id');
   reply('search', stale);

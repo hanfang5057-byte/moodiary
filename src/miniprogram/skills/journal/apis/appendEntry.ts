@@ -27,7 +27,7 @@ import {
 
 const slotSchema = z.string().trim().min(1).max(1024).optional();
 
-const appendToolInputSchema = z.strictObject({
+export const appendToolInputSchema = z.strictObject({
   operation: z
     .string()
     .regex(/^(?:new|op_[0-9a-f]{32})$/)
@@ -108,20 +108,23 @@ const inputHints = new Map<string, string>([
 ]);
 
 const FAILURE_MESSAGES: Record<ErrorCode, string> = {
-  INVALID_INPUT: '记录未提交：day、time 或正文不符合要求。请核对日期、时间和原文长度。',
-  SESSION_EXPIRED: '记录未提交：登录会话已失效，请重新说一次，让我重新获取会话。',
-  FORBIDDEN: '记录未提交：当前会话没有写入权限，请停止重试。',
-  NOT_FOUND: '记录未提交：关联的资源不存在或已失效。',
-  KEY_CONFLICT: '记录未提交：这次操作键与内容冲突。请先打开说一句日记「今天」核对，再重新记录。',
+  INVALID_INPUT: '记录未提交：参数不符合要求。请按下面提示修正后重新调用。',
+  SESSION_EXPIRED:
+    '记录未提交：登录会话已失效。请直接再次调用 append_entry，保持原参数不变；不要要求用户重说内容。',
+  FORBIDDEN: '记录未提交：当前会话没有写入权限。请停止重试并如实告知用户。',
+  NOT_FOUND: '记录未提交：关联的资源不存在或已失效。如有附件，请询问用户是否更换附件或只记录文字。',
+  KEY_CONFLICT:
+    '记录未提交：操作键与内容冲突。请停止并询问用户是否先到「今天」核对，不要换键重发。',
   CURSOR_STALE: '记录未提交：内容版本已变化，请重新尝试。',
-  EXPIRED: '记录未提交：关联资源已过期，请重新提供后再记。',
-  TOO_LARGE: '记录未提交：内容超过大小限制。',
-  UNSUPPORTED_TYPE: '记录未提交：暂不支持这种文件类型。',
+  EXPIRED: '记录未提交：附件或关联资源已过期。请询问用户是否重新提供附件或只记录文字。',
+  TOO_LARGE: '记录未提交：内容超过大小限制。请询问用户是否更换附件或只记录文字。',
+  UNSUPPORTED_TYPE: '记录未提交：暂不支持这种文件类型。请询问用户是否更换附件或只记录文字。',
   RATE_LIMITED:
-    '记录结果尚未确认：服务正在限流。请先打开说一句日记「今天」查看是否已出现，再决定是否重试。',
+    '记录结果尚未确认：服务正在限流。若用户确认重试，保持原参数和正文不变，用下面给出的原操作键重试（传给 operation）。',
   UNAVAILABLE:
-    '记录结果尚未确认：服务暂时不可用。请先打开说一句日记「今天」查看是否已出现，再决定是否重试。',
-  WECHAT_LOGIN_FAILED: '记录未提交：微信登录没有成功，请重新说一次。',
+    '记录结果尚未确认：服务暂时不可用。若用户确认重试，保持原参数和正文不变，用下面给出的原操作键重试（传给 operation）。',
+  WECHAT_LOGIN_FAILED:
+    '记录未提交：微信登录没有成功。请稍后直接再调用 append_entry，不要要求用户重说内容。',
 };
 
 function failure(
@@ -129,9 +132,11 @@ function failure(
   message: string = FAILURE_MESSAGES[code],
   retryKey?: string | null,
 ): ToolResult {
+  const details = ['未取得成功回执，不要声称已记下', `错误码：${code}`];
+  if (retryKey) details.push(`原操作键：${retryKey}`);
   return {
     isError: true,
-    content: [textContent(message)],
+    content: [textContent(`${message}（${details.join('；')}）`)],
     structuredContent: {
       code,
       ...(retryKey ? { retryKey } : {}),
@@ -196,6 +201,7 @@ function successResult(appended: AppendEntryResponse, today: string): ToolResult
   };
   if (appended.day === today) {
     structuredContent.path = '/pages/today/index';
+    structuredContent.linkText = '今天的日记';
   }
   return {
     isError: false,
@@ -229,16 +235,22 @@ async function submitAppend(context: SubmitContext): Promise<ToolResult> {
     if (typeof operation.error === 'object') {
       return failure(
         'KEY_CONFLICT',
-        '有同文记录尚未确认。请先问用户是另记一条还是重试原记录，无法确定原操作时停止。',
+        '本次未提交：有同文记录尚未确认。请先问用户是另记一条还是重试原记录；若用户确认重试原记录，把原操作键传给 operation；无法确定时停止。',
         operation.error.candidate,
       );
     }
     if (operation.error === 'NO_MATCH')
       return failure(
         'KEY_CONFLICT',
-        '当前账户没有匹配的待确认操作。原结果尚未确认，请核对，不能换键重发。',
+        '本次未提交：当前账户没有匹配的待确认操作。原结果尚未确认，请核对原记录，不能换键重发。',
+        intent,
       );
-    if (retry) return failure('UNAVAILABLE', '无法读取待确认操作，原结果尚未确认。', intent);
+    if (retry)
+      return failure(
+        'UNAVAILABLE',
+        '无法读取待确认操作，原结果尚未确认。请保留原操作键和原内容后重试。',
+        intent,
+      );
     return failure(
       'UNAVAILABLE',
       operation.error === 'PENDING_LIMIT'
@@ -264,9 +276,9 @@ async function submitAppend(context: SubmitContext): Promise<ToolResult> {
     }
     const state = loaded.value;
     if (state === null) {
-      return failure(
+      return keep(
         'KEY_CONFLICT',
-        '当前账户没有匹配的待确认操作。原结果尚未确认，请核对，不能换键重发。',
+        '当前账户没有匹配的待确认操作。原结果尚未确认，请核对原记录，不能换键重发。',
       );
     }
 
@@ -285,7 +297,10 @@ async function submitAppend(context: SubmitContext): Promise<ToolResult> {
       }
       if (appended.error.code === 'EXPIRED' && attachments.length > 0) {
         if (rotations >= 1) {
-          return keep('EXPIRED', '记录未提交：附件已过期，请重新提供附件后再记录。');
+          return keep(
+            'EXPIRED',
+            '记录未提交：附件已过期。请询问用户是否重新提供附件或只记录文字；更换附件时以新的操作重新记录，不要复用原操作键。',
+          );
         }
         const advanced = await advanceUploadAttempt(account, key, state.uploadAttempt);
         if (!advanced.ok) {
@@ -299,9 +314,27 @@ async function submitAppend(context: SubmitContext): Promise<ToolResult> {
         continue appendLoop;
       }
       if (retry || appended.error.retryable) {
+        if (appended.error.retryable) {
+          return keep(
+            appended.error.code,
+            '原记录结果尚未确认。若用户确认重试，保持原参数和正文不变，用下面给出的原操作键重试（传给 operation）；不要换键重发。',
+          );
+        }
+        if (appended.error.code === 'SESSION_EXPIRED') {
+          return keep(
+            'SESSION_EXPIRED',
+            '本次重试未提交：登录会话已失效。原记录结果尚未确认；请再次调用 append_entry，保持原参数并用原操作键重试。',
+          );
+        }
+        if (appended.error.code === 'FORBIDDEN') {
+          return keep(
+            'FORBIDDEN',
+            '本次重试未提交：当前会话没有写入权限。请停止重试并如实告知用户；原记录结果尚未确认，可提示用户到「今天」核对。',
+          );
+        }
         return keep(
           appended.error.code,
-          '原记录结果尚未确认。请保留原操作键和原内容，勿换键重发。',
+          '本次重试未提交：原记录结果尚未确认。请停止重试并提示用户到「今天」核对，不要换键重发。',
         );
       }
       await releaseOperationKey(account, key);
@@ -327,7 +360,7 @@ async function submitAppend(context: SubmitContext): Promise<ToolResult> {
       if (digestMismatch) {
         return keep(
           'KEY_CONFLICT',
-          '记录未提交：附件内容已变化或无法核对，不能复用原操作键。请确认后使用新的操作重新记录。',
+          '记录未提交：附件内容已变化或无法核对，不能复用原操作键。请询问用户确认后以新的操作重新记录。',
         );
       }
     }
@@ -343,7 +376,10 @@ async function submitAppend(context: SubmitContext): Promise<ToolResult> {
       if (!uploaded.ok) {
         if (uploaded.error.code === 'EXPIRED') {
           if (rotations >= 1) {
-            return keep('EXPIRED', '记录未提交：附件已过期，请重新提供附件后再记录。');
+            return keep(
+              'EXPIRED',
+              '记录未提交：附件已过期。请询问用户是否重新提供附件或只记录文字；更换附件时以新的操作重新记录，不要复用原操作键。',
+            );
           }
           const advanced = await advanceUploadAttempt(account, key, state.uploadAttempt);
           if (!advanced.ok) {
@@ -437,9 +473,25 @@ export async function appendEntry(input: unknown = {}): Promise<ToolResult> {
   const retry = explicitKey !== null;
   const session = await openSession(api);
   if (!session.ok) {
+    if (session.error.code === 'FORBIDDEN') {
+      return retry
+        ? failure(
+            'FORBIDDEN',
+            '本次重试未提交：登录失败，当前会话没有写入权限。原记录结果尚未确认，请停止重试并提示用户到「今天」核对。',
+            explicitKey,
+          )
+        : failure('FORBIDDEN', '记录未提交：当前会话没有写入权限。请停止重试并如实告知用户。');
+    }
     return retry
-      ? failure(session.error.code, '登录失败，原记录结果尚未确认，请保留原操作键。', intent)
-      : failure(session.error.code);
+      ? failure(
+          session.error.code,
+          '登录失败，原记录结果尚未确认。若用户确认重试，保持原参数并用原操作键重试；不要换键重发。',
+          intent,
+        )
+      : failure(
+          session.error.code,
+          '记录未提交：未能建立登录会话，未向服务端发送记录。请稍后直接再调用 append_entry，不要要求用户重说内容。',
+        );
   }
   const context: SubmitContext = {
     account: session.value.accountKey,
@@ -483,7 +535,7 @@ export async function appendEntry(input: unknown = {}): Promise<ToolResult> {
     settle(
       failure(
         'UNAVAILABLE',
-        '记录结果尚未确认：操作中断。请保留原操作键和原内容后重试。',
+        '记录结果尚未确认：操作中断。若用户确认重试，保持原参数和正文不变，用下面给出的原操作键重试（传给 operation）。',
         explicitKey,
       ),
     );

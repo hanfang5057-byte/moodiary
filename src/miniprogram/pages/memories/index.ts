@@ -8,7 +8,7 @@ import {
   readerPageState,
   pageState,
 } from '../../reader/history.js';
-import { dateLabel, beijingDay } from '../../reader/date.js';
+import { dateLabel, beijingDay, entryTimeLabel } from '../../reader/date.js';
 import { failureMessage } from '../../reader/model.js';
 import { readPageShellLayout } from '../../layout.js';
 
@@ -16,7 +16,7 @@ const stateOf = readerPageState();
 
 type MonthView = Pick<
   ReturnType<typeof clearedData>,
-  'cells' | 'day' | 'caption' | 'count' | 'time' | 'text'
+  'cells' | 'day' | 'caption' | 'count' | 'timeLabel' | 'text'
 >;
 const monthsOf = pageState(() => new Map<string, MonthView>());
 const MAX_MONTHS = 3;
@@ -31,7 +31,7 @@ function clearedData() {
     day: '',
     caption: '',
     count: 0,
-    time: '',
+    timeLabel: '',
     text: '',
   };
 }
@@ -156,8 +156,8 @@ export const page = registerPage({
       expectedCount,
     );
   },
-  showPreview(day: string, count: number, time: string, text: string) {
-    const view = { day, caption: caption(day), count, time, text };
+  showPreview(day: string, count: number, timeLabel: string, text: string) {
+    const view = { day, caption: caption(day), count, timeLabel, text };
     const months = monthsOf(this);
     months.delete(this.data.month);
     months.set(this.data.month, { ...view, cells: this.data.cells });
@@ -213,7 +213,7 @@ export const page = registerPage({
         });
       }
       const first = result.value.items[0];
-      this.showPreview(day, total, first?.time ?? '时间未记', first?.text ?? '');
+      this.showPreview(day, total, entryTimeLabel(first?.time ?? null), first?.text ?? '');
       return;
     }
   },

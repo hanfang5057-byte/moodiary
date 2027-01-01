@@ -8,12 +8,14 @@ it('builds the deterministic 200-entry reading sample', () => {
   expect(entries[0]).toStrictEqual({
     entryId: 'e_0001',
     time: '06:00',
+    timeLabel: '记录于 06:00',
     text: '第 1 条 P0 样张：今天把一件小事认真记下来。长文连续滚动时不应该被切成翻页，也不应该为了横线把正文变成图片。',
     showMedia: false,
   });
   expect(entries[6]?.text).toContain('第 7 条 P0 长文样张');
   expect(entries[11]?.showMedia).toBe(true);
   expect(entries[12]?.time).toBeNull();
+  expect(entries[12]?.timeLabel).toBe('时间未记');
   expect(entries[96]?.showMedia).toBe(true);
 });
 

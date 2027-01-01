@@ -22,7 +22,7 @@
  <block wx:else>
  <view class="row summary">{{caption}}<text class="count">{{count}} 条记录</text></view>
  <navigator wx:if="{{count}}" url="/pages/detail/index?day={{day}}">
- <view class="time">{{time}}</view><view class="body excerpt">{{text}}</view><view class="link">查看当天日记 〉</view>
+ <view class="time">{{timeLabel}}</view><view class="body excerpt">{{text}}</view><view class="link">查看当天日记 〉</view>
  </navigator>
  <view wx:else class="center"><view class="message">这一天还没有记录</view><view class="action" data-day="{{today}}" bindtap="goToday">回到今天</view></view>
  </block>

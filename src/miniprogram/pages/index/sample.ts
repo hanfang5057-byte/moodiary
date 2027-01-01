@@ -1,6 +1,9 @@
+import { entryTimeLabel } from '../../reader/date.js';
+
 export interface P0Entry {
   readonly entryId: string;
   readonly time: string | null;
+  readonly timeLabel: string;
   readonly text: string;
   readonly showMedia: boolean;
 }
@@ -25,9 +28,11 @@ function longText(index: number): string {
 export function createP0Entries(): readonly P0Entry[] {
   return Array.from({ length: P0_ENTRY_COUNT }, (_, offset) => {
     const index = offset + 1;
+    const time = index % 13 === 0 ? null : formatTime(index);
     return {
       entryId: `e_${String(index).padStart(4, '0')}`,
-      time: index % 13 === 0 ? null : formatTime(index),
+      time,
+      timeLabel: entryTimeLabel(time),
       text: index % 7 === 0 ? longText(index) : shortText(index),
       showMedia: index === 12 || index === 97,
     };
