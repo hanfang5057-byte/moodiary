@@ -7,7 +7,9 @@
     <image class="preview-lake" mode="aspectFit" src="/assets/lake.png"/>
    </view>
    <view class="time preview-time">14:06</view>
-   <view class="body preview-body" style="{{textStyle}}">挑了半天，她只留下最小的那颗，
+   <view wx:if="{{showLines}}" class="body preview-body" style="{{textStyle}}">挑了半天，她只留下最小的那颗，
+说要带回家给小熊当圣诞树。</view>
+   <view wx:else class="body preview-body" style="{{textStyle}}">挑了半天，她只留下最小的那颗，
 说要带回家给小熊当圣诞树。</view>
    <view class="prefs-divider preview-divider"/>
    <view class="prefs-title">正文字号</view>
