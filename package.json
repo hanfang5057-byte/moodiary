@@ -19,7 +19,7 @@
     "smoke": "node scripts/smoke.ts",
     "verify:guardrails": "node scripts/guardrails.ts",
     "test:db": "node scripts/verify-db.ts",
-    "verify": "vp check && vp run typecheck && vp run arch:check && vp run check:directives && vp run test:coverage && vp run build && vp run smoke && vp run test:db"
+    "verify": "node scripts/verify.ts"
   },
   "dependencies": {
     "@edgeone/pages-blob": "0.0.21",

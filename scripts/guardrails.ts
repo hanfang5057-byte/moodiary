@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import {
   cpSync,
   copyFileSync,
@@ -8,7 +8,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,7 +33,17 @@ const COPY_FILES = [
 ];
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 
-type Tool = 'tsc' | 'lint' | 'arch' | 'directives' | 'test' | 'verify' | 'fmt';
+type Tool =
+  | 'tsc'
+  | 'lint'
+  | 'arch'
+  | 'directives'
+  | 'test'
+  | 'verify'
+  | 'verify-plan'
+  | 'fmt'
+  | 'check'
+  | 'coverage';
 
 interface Step {
   readonly tool: Tool;
@@ -150,6 +160,28 @@ const probes: readonly Probe[] = [
         "import { it, expect } from 'vite-plus/test'; it('runs a discovered test', () => { expect(1 + 1).toBe(2); });",
     },
     steps: [ok('test', ['src/cloud-functions/modules/guardrail/discovery.test.ts'], ['1 passed'])],
+  },
+  {
+    id: 'gate-plan',
+    category: 'gate',
+    steps: [
+      ok(
+        'verify-plan',
+        [],
+        [
+          'check',
+          'coverage',
+          'typecheck-tests',
+          'typecheck-miniprogram',
+          'typecheck-shared',
+          'arch',
+          'directives',
+          'build',
+          'smoke',
+          'db',
+        ],
+      ),
+    ],
   },
   {
     id: 'async-floating-promise',
@@ -528,7 +560,7 @@ const probes: readonly Probe[] = [
     },
     steps: [
       ok('fmt'),
-      bad('verify', [], ['src/cloud-functions/modules/guardrail/index.ts', 'per-file threshold']),
+      bad('coverage', [], ['src/cloud-functions/modules/guardrail/index.ts', 'per-file threshold']),
     ],
   },
   {
@@ -542,7 +574,7 @@ const probes: readonly Probe[] = [
     steps: [
       ok('fmt'),
       bad(
-        'verify',
+        'directives',
         [],
         ['src/ignored.test.mts', 'scripts/ignored.test.ts', 'use src/**/*.test.ts'],
       ),
@@ -561,10 +593,7 @@ const probes: readonly Probe[] = [
         '',
       ].join('\n'),
     },
-    steps: [
-      ok('fmt'),
-      bad('verify', [], ['guardrail injected failing test', 'expected 1 to be 2']),
-    ],
+    steps: [ok('fmt'), bad('test', [], ['guardrail injected failing test', 'expected 1 to be 2'])],
   },
   {
     id: 'gate-invalid-type',
@@ -572,13 +601,13 @@ const probes: readonly Probe[] = [
     files: {
       'src/guardrail-gate-type.ts': "export const guardrailGateInvalidType: number = 'invalid';\n",
     },
-    steps: [ok('fmt'), bad('verify', [], ['TS2322'])],
+    steps: [ok('fmt'), bad('check', [], ['TS2322'])],
   },
   {
     id: 'gate-illegal-architecture',
     category: 'gate',
     files: crossModuleFiles,
-    steps: [ok('fmt'), bad('verify', [], ['cross-module-public-entry-only'])],
+    steps: [ok('fmt'), bad('arch', [], ['cross-module-public-entry-only'])],
   },
 ];
 
@@ -622,24 +651,55 @@ function commandFor(
       return [VP, ['test', ...args]];
     case 'verify':
       return [VP, ['run', 'verify']];
+    case 'verify-plan':
+      return [VP, ['run', 'verify', '--', '--list']];
     case 'fmt':
       return [VP, ['fmt']];
+    case 'check':
+      return [VP, ['check']];
+    case 'coverage':
+      return [VP, ['test', '--coverage']];
   }
 }
 
-function runProbe(probe: Probe): void {
+function runCommand(
+  command: string,
+  args: readonly string[],
+  workspace: string,
+): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, [...args], {
+      cwd: workspace,
+      env: process.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 120_000,
+      killSignal: 'SIGKILL',
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr?.on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on('error', reject);
+    child.on('close', (status: number | null) => {
+      resolve({ status, stdout, stderr });
+    });
+  });
+}
+
+async function runProbe(probe: Probe): Promise<void> {
   const workspace = createWorkspace(probe.id);
   try {
     writeProbeFiles(workspace, probe.files ?? {});
     for (const step of probe.steps) {
       const [command, args] = commandFor(step.tool, workspace, step.args);
-      const result = spawnSync(command, args, {
-        cwd: workspace,
-        encoding: 'utf8',
-        maxBuffer: 32 * 1024 * 1024,
-        timeout: 120_000,
-      });
-      const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.replace(ANSI, '').trim();
+      const result = await runCommand(command, args, workspace);
+      const output = `${result.stdout}\n${result.stderr}`.replace(ANSI, '').trim();
       const failed = result.status !== 0;
       if (step.expect === 'pass' ? failed : result.status === null || !failed) {
         throw new Error(
@@ -659,7 +719,7 @@ function runProbe(probe: Probe): void {
   }
 }
 
-function main(): number {
+async function main(): Promise<number> {
   const args = process.argv.slice(2);
   let selected: readonly Probe[] = probes;
   if (args.length === 1 && args[0] === '--list') {
@@ -683,21 +743,31 @@ function main(): number {
   }
 
   const failures: string[] = [];
-  for (const probe of selected) {
-    const started = performance.now();
-    try {
-      runProbe(probe);
-      process.stdout.write(
-        `PASS ${probe.id} [${probe.category}] ${Math.round(performance.now() - started)}ms\n`,
-      );
-    } catch (error: unknown) {
-      failures.push(probe.id);
-      process.stderr.write(
-        `FAIL ${probe.id} [${probe.category}]\n${error instanceof Error ? error.message : String(error)}\n`,
-      );
+  const concurrency = Math.max(1, Math.min(availableParallelism(), 8));
+  let next = 0;
+  async function worker(): Promise<void> {
+    while (true) {
+      const index = next;
+      next += 1;
+      const probe = selected[index];
+      if (probe === undefined) return;
+      const started = performance.now();
+      try {
+        await runProbe(probe);
+        process.stdout.write(
+          `PASS ${probe.id} [${probe.category}] ${Math.round(performance.now() - started)}ms\n`,
+        );
+      } catch (error: unknown) {
+        failures.push(probe.id);
+        process.stderr.write(
+          `FAIL ${probe.id} [${probe.category}]\n${error instanceof Error ? error.message : String(error)}\n`,
+        );
+      }
     }
   }
+  await Promise.all(Array.from({ length: Math.min(concurrency, selected.length) }, () => worker()));
   if (failures.length > 0) {
+    failures.sort();
     process.stderr.write(
       `Guardrails verification FAILED: ${failures.length}/${selected.length} failed (${failures.join(', ')}).\n`,
     );
@@ -709,4 +779,4 @@ function main(): number {
   return 0;
 }
 
-process.exitCode = main();
+process.exitCode = await main();
