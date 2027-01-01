@@ -14,6 +14,9 @@ importers:
 
   .:
     dependencies:
+      '@edgeone/pages-blob':
+        specifier: 0.0.21
+        version: 0.0.21
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -283,6 +286,10 @@ packages:
 
   '@blazediff/core@1.10.0':
     resolution: {integrity: sha512-AOQff0zgR7cGsZL+4E7hVkmujoPUpm0J9xzWGWZj5wCjd3gmxESXAPfKyuzs93VdpQNFhHlBhfOjrcZ+XTERtQ==}
+
+  '@edgeone/pages-blob@0.0.21':
+    resolution: {integrity: sha512-ZmeIMr0C7xk6I2WoVEEJp3UVsk+8ZBsP8AnhxEsdrGGTrBnuZVM0A4xFVE+o1Z1uIsx8gO98u9zyw8FH/lcYEw==}
+    engines: {node: '>=18.0.0'}
 
   '@electric-sql/pglite@0.6.4':
     resolution: {integrity: sha512-iRuBmkwJ0/vjJ9YQDJC1kk5s1eZI+hiNE9bvLXF7FaO0nvLyYc31l4sek+oDmBkBYz8rJp/XK6gg3SnTdNs0vQ==}
@@ -2165,6 +2172,8 @@ snapshots:
   '@bcoe/v8-coverage@1.0.2': {}
 
   '@blazediff/core@1.10.0': {}
+
+  '@edgeone/pages-blob@0.0.21': {}
 
   '@electric-sql/pglite@0.6.4': {}
 

@@ -34,7 +34,7 @@
  <block wx:else>
   <view wx:if="{{view.pageError}}" class="link" bindtap="onRetry">{{view.pageError}} 重试</view>
   <view wx:if="{{view.loadingOlder}}" class="message">正在加载更早的记录…</view>
-  <view wx:for="{{view.entries}}" wx:key="entryId" id="entry-{{item.entryId}}" class="entry"><template is="entry" data="{{item,textStyle}}"/></view>
+  <view wx:for="{{entryViews}}" wx:key="entryId" id="entry-{{item.entryId}}" class="entry"><template is="entry" data="{{item,textStyle}}"/></view>
   <view wx:if="{{view.loadingNewer}}" class="message">正在加载后面的记录…</view>
 
   <view wx:if="{{!view.after && view.entries.length>3}}" class="finish">—— · ——</view>

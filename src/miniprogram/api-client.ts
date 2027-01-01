@@ -18,6 +18,8 @@ import type {
   SearchRequest,
   SearchResponse,
 } from '../shared/contracts/reading.js';
+import type { Media, MediaVariant } from '../shared/contracts/media.js';
+import { mediaSchema } from '../shared/contracts/media.js';
 import {
   dayChangesResponseSchema,
   dayReadResponseSchema,
@@ -45,6 +47,19 @@ export interface ApiRequestOptions {
   readonly idempotencyKey?: string;
 }
 
+export interface MediaUploadInput {
+  readonly filePath: string;
+  readonly operationId: string;
+  readonly uploadKey: string;
+  readonly name: string;
+}
+
+export interface DownloadedMedia {
+  readonly tempFilePath: string;
+  readonly contentType: string;
+  readonly contentLength: number;
+}
+
 function unavailable(requestId: string | null): ApiFailure {
   return {
     code: 'UNAVAILABLE',
@@ -67,6 +82,51 @@ function buildHeaders(
     header['Idempotency-Key'] = idempotencyKey;
   }
   return header;
+}
+
+function copyHeaders(header: Record<string, unknown>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(header).map(([key, value]) => [key.toLowerCase(), String(value)]),
+  );
+}
+
+function headerValue(
+  headers: Readonly<Record<string, string>> | null,
+  name: string,
+): string | null {
+  if (headers === null) return null;
+  return headers[name] ?? null;
+}
+
+const DOWNLOAD_FAILURE_CODES: Readonly<Record<number, ErrorCode>> = {
+  401: 'SESSION_EXPIRED',
+  403: 'FORBIDDEN',
+  404: 'NOT_FOUND',
+  410: 'EXPIRED',
+  413: 'TOO_LARGE',
+  415: 'UNSUPPORTED_TYPE',
+  429: 'RATE_LIMITED',
+};
+
+function failureFromDownloadStatus(
+  statusCode: number,
+  headers: Readonly<Record<string, string>> | null,
+): ApiFailure {
+  const code = DOWNLOAD_FAILURE_CODES[statusCode] ?? 'UNAVAILABLE';
+  return {
+    code,
+    retryable: isRetryableError(code),
+    requestId: headerValue(headers, 'x-request-id'),
+  };
+}
+
+function discardDownloadedTemp(tempFilePath: string): void {
+  if (tempFilePath === '') return;
+  try {
+    wx.getFileSystemManager().unlinkSync(tempFilePath);
+  } catch {
+    // The temporary file may already have been reclaimed by WeChat.
+  }
 }
 
 export function requestApi<T>(
@@ -127,6 +187,8 @@ export interface ApiClient {
   readDay(input: DayReadRequest): Promise<ApiResult<DayReadResponse>>;
   readDayChanges(input: DayChangesRequest): Promise<ApiResult<DayChangesResponse>>;
   searchEntries(input: SearchRequest): Promise<ApiResult<SearchResponse>>;
+  uploadMedia(input: MediaUploadInput): Promise<ApiResult<Media>>;
+  downloadMedia(id: string, variant: MediaVariant): Promise<ApiResult<DownloadedMedia>>;
 }
 
 export function createApiClient(options: { readonly baseUrl: string }): ApiClient {
@@ -165,5 +227,88 @@ export function createApiClient(options: { readonly baseUrl: string }): ApiClien
     readDayChanges: (input) =>
       request(dayChangesResponseSchema, 'POST', '/api/v1/days/changes', input),
     searchEntries: (input) => request(searchResponseSchema, 'POST', '/api/v1/search', input),
+    uploadMedia(input) {
+      return new Promise((resolve) => {
+        const header: Record<string, string> = { 'Idempotency-Key': input.uploadKey };
+        if (token !== null) header.Authorization = `Bearer ${token}`;
+        try {
+          wx.uploadFile({
+            url: `${baseUrl}/api/v1/media/upload`,
+            filePath: input.filePath,
+            name: 'file',
+            formData: { operationId: input.operationId, name: input.name },
+            header,
+            success(result) {
+              let data: unknown = null;
+              try {
+                data = JSON.parse(result.data);
+              } catch {
+                data = null;
+              }
+              if (result.statusCode >= 200 && result.statusCode < 300) {
+                const parsed = mediaSchema.safeParse(data);
+                resolve(parsed.success ? ok(parsed.data) : err(unavailable(null)));
+                return;
+              }
+              const failure = errorResponseSchema.safeParse(data);
+              if (!failure.success) {
+                resolve(err(unavailable(null)));
+                return;
+              }
+              resolve(
+                err({
+                  code: failure.data.error.code,
+                  retryable: failure.data.error.retryable,
+                  requestId: failure.data.requestId,
+                }),
+              );
+            },
+            fail() {
+              resolve(err(unavailable(null)));
+            },
+          });
+        } catch {
+          resolve(err(unavailable(null)));
+        }
+      });
+    },
+    downloadMedia(id, variant) {
+      return new Promise((resolve) => {
+        const header: Record<string, string> = {};
+        if (token !== null) header.Authorization = `Bearer ${token}`;
+        let headers: Readonly<Record<string, string>> | null = null;
+        const task = wx.downloadFile({
+          url: `${baseUrl}/api/v1/media/file?id=${encodeURIComponent(id)}&variant=${variant}`,
+          header,
+          success(result) {
+            if (result.statusCode !== 200) {
+              discardDownloadedTemp(result.tempFilePath);
+              resolve(err(failureFromDownloadStatus(result.statusCode, headers)));
+              return;
+            }
+            const contentType = headerValue(headers, 'content-type');
+            const lengthText = headerValue(headers, 'content-length');
+            const contentLength = lengthText === null ? NaN : Number(lengthText);
+            if (
+              contentType === null ||
+              !Number.isInteger(contentLength) ||
+              contentLength <= 0 ||
+              result.tempFilePath === ''
+            ) {
+              discardDownloadedTemp(result.tempFilePath);
+              resolve(err(unavailable(null)));
+              return;
+            }
+            resolve(ok({ tempFilePath: result.tempFilePath, contentType, contentLength }));
+          },
+          fail() {
+            resolve(err(unavailable(null)));
+          },
+        });
+        task.onHeadersReceived((result) => {
+          headers = copyHeaders(result.header);
+        });
+      });
+    },
   };
 }

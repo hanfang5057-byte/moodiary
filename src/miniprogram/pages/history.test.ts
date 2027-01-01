@@ -61,7 +61,9 @@ vi.mock('../api-client.js', () => ({
 }));
 vi.mock('../config.js', () => config);
 vi.mock('../auth.js', () => ({ openSession: login, authFailure: (code: string) => ({ code }) }));
-vi.mock('../layout.js', () => ({ readPageShellLayout: () => ({ contentHeight: 667 }) }));
+vi.mock('../layout.js', () => ({
+  readPageShellLayout: () => ({ contentHeight: 667, windowWidth: 390 }),
+}));
 
 function mount<P extends { data: object }>(options: P) {
   const data = structuredClone(options.data);
@@ -75,7 +77,14 @@ function mount<P extends { data: object }>(options: P) {
   };
 }
 const day = '2026-12-24';
-const entry = { day, time: '08:12', entryId: '1-id', text: '遇见白色狗' };
+const entry = {
+  day,
+  time: '08:12',
+  entryId: '1-id',
+  text: '遇见白色狗',
+  recordedAt: '2026-12-24T00:00:00.000Z',
+  media: [] as const,
+};
 const batch = { items: [entry], version: 'v_1', total: 1, before: null, after: null };
 const fail = err({ code: 'UNAVAILABLE' });
 const stale = err({ code: 'CURSOR_STALE' });
@@ -1317,4 +1326,100 @@ it('captures the detail anchor after the network wait so user scrolling wins', a
   expect(p.data.target).toBe('entry-1-id');
   expect(p.data.scrollTop).toBe(180);
   expect(measurements).toHaveLength(0);
+});
+
+it('handles detail media previews, audio controls and nearby-entry loading', async () => {
+  const observer: { callback: ((result: { readonly id: string }) => void) | null } = {
+    callback: null,
+  };
+  vi.stubGlobal('wx', {
+    nextTick(callback: () => void) {
+      callback();
+    },
+    createIntersectionObserver() {
+      const instance = {
+        relativeToViewport() {
+          return instance;
+        },
+        observe(_selector: string, callback: (result: { readonly id: string }) => void) {
+          observer.callback = callback;
+        },
+        disconnect() {
+          observer.callback = null;
+        },
+      };
+      return instance;
+    },
+  });
+  const image = {
+    id: 'media-image',
+    kind: 'image',
+    name: 'photo.jpg',
+    mime: 'image/jpeg',
+    bytes: 100,
+    hasThumb: false,
+    width: 100,
+    height: 200,
+  };
+  const video = {
+    id: 'media-video',
+    kind: 'video',
+    name: 'clip.mp4',
+    mime: 'video/mp4',
+    bytes: 200,
+    hasThumb: false,
+    width: 320,
+    height: 180,
+    durationMs: 3000,
+  };
+  const audio = {
+    id: 'media-audio',
+    kind: 'audio',
+    name: 'note.m4a',
+    mime: 'audio/mp4',
+    bytes: 300,
+    hasThumb: false,
+    durationMs: 2000,
+  };
+  const file = {
+    id: 'media-file',
+    kind: 'file',
+    name: 'report.pdf',
+    mime: 'application/pdf',
+    bytes: 400,
+    hasThumb: false,
+  };
+  const mediaEntry = { ...entry, entryId: 'media-entry', media: [image, video, audio, file] };
+  reply('day', ok({ ...batch, items: [mediaEntry], total: 1 }));
+  const p = await openDetail();
+  expect(p.data.view.phase).toBe('ready');
+  if (observer.callback === null) {
+    throw new Error('detail media observer was not registered');
+  }
+  const notify = observer.callback;
+  notify({ id: 'entry-media-entry' });
+  notify({ id: 'entry-missing' });
+  await flush();
+  await p.onMediaOpen({ currentTarget: { dataset: {} } });
+  await p.onMediaOpen({
+    currentTarget: { dataset: { entryId: 'media-entry', mediaId: 'missing' } },
+  });
+  await p.onMediaOpen({
+    currentTarget: { dataset: { entryId: 'media-entry', mediaId: 'media-file' } },
+  });
+  await p.onMediaOpen({
+    currentTarget: { dataset: { entryId: 'media-entry', mediaId: 'media-image' } },
+  });
+  await p.onAudioToggle({ currentTarget: { dataset: {} } });
+  await p.onAudioToggle({ currentTarget: { dataset: { mediaId: 'missing' } } });
+  await p.onAudioToggle({ currentTarget: { dataset: { mediaId: 'media-audio' } } });
+  p.onAudioSeek({ currentTarget: { dataset: {} }, detail: { value: 1 } });
+  p.onAudioSeek({
+    currentTarget: { dataset: { mediaId: 'media-audio' } },
+    detail: { value: 1 },
+  });
+  p.onAudioSpeed({ currentTarget: { dataset: {} } });
+  p.onAudioSpeed({ currentTarget: { dataset: { mediaId: 'media-audio' } } });
+  p.onHide();
+  p.onUnload();
 });

@@ -231,6 +231,8 @@ for (const route of [
   'v1/days/read.js',
   'v1/days/changes.js',
   'v1/search.js',
+  'v1/media/upload.js',
+  'v1/media/file.js',
 ]) {
   assert.ok(existsSync(join('dist/makers/cloud-functions/api', route)), route);
 }

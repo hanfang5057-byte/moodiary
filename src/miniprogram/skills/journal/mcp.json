@@ -2,7 +2,7 @@
   "apis": [
     {
       "name": "append_entry",
-      "description": "把用户明确要记的一件事润色成日记后追加到说一句日记。只需正文，日期和时间默认采用当前北京时间。仅支持文字。",
+      "description": "把用户明确要记的一件事润色成日记，连同本轮可用的图片、视频、音频或附件追加到说一句日记。正文 text 必填；只有用户本轮明确提供且平台传入本地路径的附件才填写 image1…image9 / file1…file9。日期和时间默认采用当前北京时间。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -19,6 +19,96 @@
           "text": {
             "type": "string",
             "description": "以用户口吻轻润色后的日记正文。理顺语序，去掉记录指令，保留事实、语气和不确定性，不添加感想。要求照录时保留原句，重试时复用首次成稿。去首尾空白后 1–5000 个 Unicode 码点"
+          },
+          "image1": {
+            "type": "string",
+            "format": "image",
+            "description": "用户本轮发送的第 1 张图片的本地路径（由平台提供）。没有就省略，不要编造或读取历史图片。"
+          },
+          "image2": {
+            "type": "string",
+            "format": "image",
+            "description": "用户本轮发送的第 2 张图片的本地路径（由平台提供）。没有就省略，不要编造或读取历史图片。"
+          },
+          "image3": {
+            "type": "string",
+            "format": "image",
+            "description": "用户本轮发送的第 3 张图片的本地路径（由平台提供）。没有就省略，不要编造或读取历史图片。"
+          },
+          "image4": {
+            "type": "string",
+            "format": "image",
+            "description": "用户本轮发送的第 4 张图片的本地路径（由平台提供）。没有就省略，不要编造或读取历史图片。"
+          },
+          "image5": {
+            "type": "string",
+            "format": "image",
+            "description": "用户本轮发送的第 5 张图片的本地路径（由平台提供）。没有就省略，不要编造或读取历史图片。"
+          },
+          "image6": {
+            "type": "string",
+            "format": "image",
+            "description": "用户本轮发送的第 6 张图片的本地路径（由平台提供）。没有就省略，不要编造或读取历史图片。"
+          },
+          "image7": {
+            "type": "string",
+            "format": "image",
+            "description": "用户本轮发送的第 7 张图片的本地路径（由平台提供）。没有就省略，不要编造或读取历史图片。"
+          },
+          "image8": {
+            "type": "string",
+            "format": "image",
+            "description": "用户本轮发送的第 8 张图片的本地路径（由平台提供）。没有就省略，不要编造或读取历史图片。"
+          },
+          "image9": {
+            "type": "string",
+            "format": "image",
+            "description": "用户本轮发送的第 9 张图片的本地路径（由平台提供）。没有就省略，不要编造或读取历史图片。"
+          },
+          "file1": {
+            "type": "string",
+            "format": "file",
+            "description": "用户本轮发送的第 1 个文件（视频、音频或附件）的本地路径（由平台提供）。没有就省略，不要编造。"
+          },
+          "file2": {
+            "type": "string",
+            "format": "file",
+            "description": "用户本轮发送的第 2 个文件（视频、音频或附件）的本地路径（由平台提供）。没有就省略，不要编造。"
+          },
+          "file3": {
+            "type": "string",
+            "format": "file",
+            "description": "用户本轮发送的第 3 个文件（视频、音频或附件）的本地路径（由平台提供）。没有就省略，不要编造。"
+          },
+          "file4": {
+            "type": "string",
+            "format": "file",
+            "description": "用户本轮发送的第 4 个文件（视频、音频或附件）的本地路径（由平台提供）。没有就省略，不要编造。"
+          },
+          "file5": {
+            "type": "string",
+            "format": "file",
+            "description": "用户本轮发送的第 5 个文件（视频、音频或附件）的本地路径（由平台提供）。没有就省略，不要编造。"
+          },
+          "file6": {
+            "type": "string",
+            "format": "file",
+            "description": "用户本轮发送的第 6 个文件（视频、音频或附件）的本地路径（由平台提供）。没有就省略，不要编造。"
+          },
+          "file7": {
+            "type": "string",
+            "format": "file",
+            "description": "用户本轮发送的第 7 个文件（视频、音频或附件）的本地路径（由平台提供）。没有就省略，不要编造。"
+          },
+          "file8": {
+            "type": "string",
+            "format": "file",
+            "description": "用户本轮发送的第 8 个文件（视频、音频或附件）的本地路径（由平台提供）。没有就省略，不要编造。"
+          },
+          "file9": {
+            "type": "string",
+            "format": "file",
+            "description": "用户本轮发送的第 9 个文件（视频、音频或附件）的本地路径（由平台提供）。没有就省略，不要编造。"
           },
           "operation": {
             "type": "string",

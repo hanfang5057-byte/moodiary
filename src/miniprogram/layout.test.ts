@@ -21,6 +21,7 @@ it('reserves the capsule, status bar and bottom safe area for page shells', () =
     menuRightInset: 108,
     safeAreaBottom: 34,
     contentHeight: 719,
+    windowWidth: 390,
   });
 });
 
@@ -40,5 +41,6 @@ it('clamps insets and content height on short or unusual viewports', () => {
     menuRightInset: 0,
     safeAreaBottom: 0,
     contentHeight: 200,
+    windowWidth: 300,
   });
 });

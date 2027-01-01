@@ -13,6 +13,18 @@ import {
   applyNewer,
   failureMessage,
 } from '../../reader/model.js';
+import {
+  locateMediaView,
+  mediaContentWidth,
+  mediaViewPatch,
+  MediaController,
+  NOOP_MEDIA_OBSERVER,
+  observeEntryMedia,
+  resolveEntryMedia,
+  toEntryMediaView,
+  type EntryMediaView,
+  type MediaVisibilityObserver,
+} from '../../reader/media.js';
 
 type Direction = 'initial' | 'before' | 'after';
 const preset = FONT_PRESETS.standard;
@@ -24,6 +36,9 @@ interface PendingRestore {
 
 interface DetailState extends ReaderPageState {
   pendingRestore: PendingRestore | null;
+  media: MediaController;
+  mediaObserver: MediaVisibilityObserver;
+  mediaWidth: number;
 }
 
 const stateOf = pageState<DetailState>(() => ({
@@ -33,6 +48,9 @@ const stateOf = pageState<DetailState>(() => ({
   taskEpoch: 0,
   loaded: false,
   pendingRestore: null,
+  media: new MediaController(),
+  mediaObserver: NOOP_MEDIA_OBSERVER,
+  mediaWidth: 324,
 }));
 
 function nextTick(): Promise<void> {
@@ -59,6 +77,7 @@ export const page = registerPage({
     error: '',
     busy: false,
     textStyle: buildReaderTextStyle(preset.fontSize, preset.lineHeight, true),
+    entryViews: [] as EntryMediaView[],
   },
   onLoad(options: Record<string, string | undefined>) {
     const state = stateOf(this);
@@ -68,9 +87,17 @@ export const page = registerPage({
     state.accountKey = '';
     state.loaded = false;
     state.pendingRestore = null;
+    state.media.setChangeListener((mediaId, mediaState) => {
+      this.setData(mediaViewPatch(this.data.entryViews, mediaId, mediaState));
+    });
+    state.media.setApi(null);
+    state.media.reset();
+    state.mediaObserver.disconnect();
+    state.mediaObserver = NOOP_MEDIA_OBSERVER;
     const day = daySchema.safeParse(options.day);
     const anchor = entryIdSchema.optional().safeParse(options.anchor);
     const height = readPageShellLayout().contentHeight;
+    state.mediaWidth = mediaContentWidth(readPageShellLayout().windowWidth);
     this.setData({
       height,
       readerHeight: height - 53,
@@ -82,6 +109,7 @@ export const page = registerPage({
       error: '',
       busy: false,
       view: initialTodayState(),
+      entryViews: [],
     });
     if (!day.success || !anchor.success) {
       this.setData({ error: '这篇日记已不可用' });
@@ -91,6 +119,9 @@ export const page = registerPage({
   },
   clearView() {
     const state = stateOf(this);
+    state.media.reset();
+    state.mediaObserver.disconnect();
+    state.mediaObserver = NOOP_MEDIA_OBSERVER;
     state.loaded = false;
     state.pendingRestore = null;
     this.setData({
@@ -102,10 +133,15 @@ export const page = registerPage({
       error: '',
       busy: false,
       view: initialTodayState(),
+      entryViews: [],
     });
   },
   dropSession(message: string) {
     const state = stateOf(this);
+    state.media.reset();
+    state.media.setApi(null);
+    state.mediaObserver.disconnect();
+    state.mediaObserver = NOOP_MEDIA_OBSERVER;
     state.sessionEpoch++;
     state.taskEpoch++;
     state.connection = null;
@@ -121,6 +157,7 @@ export const page = registerPage({
       retryAnchor: '',
       retryOffset: 0,
       view: initialTodayState(),
+      entryViews: [],
     });
   },
   async onShow() {
@@ -130,6 +167,9 @@ export const page = registerPage({
     state.connection = null;
     state.pendingRestore = null;
     if (this.data.day === '') return;
+    state.media.setApi(null);
+    state.mediaObserver.disconnect();
+    state.mediaObserver = NOOP_MEDIA_OBSERVER;
     const opened = await connect();
     if (id !== state.sessionEpoch) return;
     if (!opened.ok) {
@@ -142,11 +182,21 @@ export const page = registerPage({
     state.accountKey = connection.accountKey;
     if (changed) this.clearView();
     state.connection = connection;
+    state.media.setApi(connection.api);
     if (!sameAccount || !state.loaded) {
       await this.load('initial');
     } else {
+      this.bindMediaObserver();
       this.setData({ busy: false });
     }
+  },
+  onHide() {
+    stateOf(this).media.suspendAudio();
+  },
+  bindMediaObserver() {
+    const state = stateOf(this);
+    state.mediaObserver.disconnect();
+    state.mediaObserver = observeEntryMedia(() => this.data.entryViews, state.media);
   },
   onRetry() {
     const state = stateOf(this);
@@ -250,7 +300,9 @@ export const page = registerPage({
           retryAnchor: '',
           retryOffset: 0,
           view: initialTodayState(),
+          entryViews: [],
         });
+        state.mediaObserver.disconnect();
         return;
       }
       if (result.error.code === 'SESSION_EXPIRED') {
@@ -278,6 +330,9 @@ export const page = registerPage({
         : direction === 'before'
           ? applyOlder(view, batch)
           : applyNewer(view, batch);
+    const entryViews = next.entries.map((entry) =>
+      toEntryMediaView(entry, state.media, state.mediaWidth),
+    );
     const failedSnapshot = direction !== 'initial' && next.pageError !== '';
     let saved: ReadingPosition | null = null;
     if (direction === 'before' || failedSnapshot) {
@@ -304,12 +359,14 @@ export const page = registerPage({
           error: next.pageError,
           retry: 'initial',
           target: target ? 'entry-' + target : '',
+          entryViews,
           ...retryPatch,
         },
         () => resolve(),
       );
     });
     if (!isCurrent()) return;
+    this.bindMediaObserver();
     if (restore !== null) {
       await this.align(restore, isCurrent);
       if (!isCurrent()) return;
@@ -319,11 +376,56 @@ export const page = registerPage({
   },
   onUnload() {
     const state = stateOf(this);
+    state.media.reset();
+    state.media.setApi(null);
+    state.mediaObserver.disconnect();
+    state.mediaObserver = NOOP_MEDIA_OBSERVER;
     state.sessionEpoch++;
     state.taskEpoch++;
     state.connection = null;
     state.accountKey = '';
     state.loaded = false;
     state.pendingRestore = null;
+  },
+  async onMediaOpen(event: {
+    readonly currentTarget: {
+      readonly dataset: { readonly entryId?: string; readonly mediaId?: string };
+    };
+  }) {
+    const entryId = event.currentTarget.dataset.entryId ?? '';
+    const mediaId = event.currentTarget.dataset.mediaId ?? '';
+    if (entryId === '' || mediaId === '') return;
+    const target = resolveEntryMedia(this.data.entryViews, entryId, mediaId);
+    if (target === null) return;
+    const state = stateOf(this);
+    if (target.media.kind === 'file') {
+      await state.media.openFile(target.media);
+      return;
+    }
+    await state.media.preview(target.entry.allMedia, mediaId);
+  },
+  async onAudioToggle(event: {
+    readonly currentTarget: { readonly dataset: { readonly mediaId?: string } };
+  }) {
+    const mediaId = event.currentTarget.dataset.mediaId ?? '';
+    if (mediaId === '') return;
+    const location = locateMediaView(this.data.entryViews, mediaId);
+    if (location === null) return;
+    await stateOf(this).media.toggleAudio(location.view);
+  },
+  onAudioSeek(event: {
+    readonly currentTarget: { readonly dataset: { readonly mediaId?: string } };
+    readonly detail: { readonly value: number };
+  }) {
+    const mediaId = event.currentTarget.dataset.mediaId ?? '';
+    if (mediaId === '') return;
+    stateOf(this).media.seekAudio(mediaId, event.detail.value);
+  },
+  onAudioSpeed(event: {
+    readonly currentTarget: { readonly dataset: { readonly mediaId?: string } };
+  }) {
+    const mediaId = event.currentTarget.dataset.mediaId ?? '';
+    if (mediaId === '') return;
+    stateOf(this).media.cycleSpeed(mediaId);
   },
 });

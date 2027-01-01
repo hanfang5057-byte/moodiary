@@ -79,7 +79,12 @@ export function highlight(text: string, query: string) {
 
 export function registerPage<Data extends object, Methods extends object>(
   options: { data: Data } & Methods &
-    ThisType<Methods & { data: Data; setData(patch: Partial<Data>, callback?: () => void): void }>,
+    ThisType<
+      Methods & {
+        data: Data;
+        setData(patch: Record<string, unknown>, callback?: () => void): void;
+      }
+    >,
 ) {
   Page(options);
   return options;

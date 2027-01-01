@@ -4,6 +4,7 @@ import type { Digest } from '../ports.js';
 
 export const sha256Digest: Digest = {
   sha256: (value) => createHash('sha256').update(value).digest('hex'),
+  sha256Bytes: (value) => createHash('sha256').update(value).digest('hex'),
 };
 
 function tokenHash(token: string): string {

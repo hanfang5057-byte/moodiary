@@ -1,6 +1,24 @@
 import { afterAll, beforeEach, expect, it, vi } from 'vite-plus/test';
 import type { AppendEntryRequest } from '../../../../shared/contracts/journal.js';
-import { appendFingerprint, getOperationKey, releaseOperationKey } from './operation-key.js';
+import {
+  advanceUploadAttempt,
+  appendFingerprint,
+  getOperationKey,
+  getOperationState,
+  getUploadAttempt,
+  markAppendRequested,
+  mediaUploadKey,
+  recordUploadedMedia,
+  releaseOperationKey,
+} from './operation-key.js';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function recordsOf(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value) ? value.filter(isRecord) : [];
+}
 
 const request: AppendEntryRequest = {
   day: '2026-12-28',
@@ -73,6 +91,45 @@ beforeEach(() => {
 
 afterAll(() => {
   vi.unstubAllGlobals();
+});
+
+it('tracks per-operation upload attempts without touching other pending keys', async () => {
+  const fingerprint = '0123456789abcdef';
+  stored = [
+    { fingerprint, key: 'op_x' },
+    { fingerprint, key: 'op_y', uploadAttempt: 2 },
+  ];
+  expect(await getUploadAttempt('A', 'op_x')).toStrictEqual({ ok: true, value: 0 });
+  expect(await getUploadAttempt('A', 'op_y')).toStrictEqual({ ok: true, value: 2 });
+  expect(await getUploadAttempt('A', 'missing')).toStrictEqual({ ok: true, value: 0 });
+  expect(await advanceUploadAttempt('A', 'op_x')).toStrictEqual({ ok: true, value: 1 });
+  expect(await advanceUploadAttempt('A', 'op_x')).toStrictEqual({ ok: true, value: 2 });
+  expect(stored).toStrictEqual([
+    { fingerprint, key: 'op_x', uploadAttempt: 2 },
+    { fingerprint, key: 'op_y', uploadAttempt: 2 },
+  ]);
+  expect(await advanceUploadAttempt('A', 'missing')).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  storageReadFails = true;
+  expect(await getUploadAttempt('A', 'op_x')).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  expect(await advanceUploadAttempt('A', 'op_x')).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  storageReadFails = false;
+  storageWriteFails = true;
+  expect(await advanceUploadAttempt('A', 'op_x')).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  storageWriteFails = false;
+  expect(mediaUploadKey('op_' + 'ab'.repeat(16), 0, 2)).toBe(`up_${'ab'.repeat(16)}_0_2`);
+  expect(mediaUploadKey('custom', 1, 0)).toBe('up_custom_1_0');
 });
 
 it('reuses a key for the same payload and creates one for different payloads', async () => {
@@ -219,3 +276,207 @@ it.each(['fail', 'throw'])(
     ).toStrictEqual({ ok: true, value: 'op_12345678123442348234123456789abc' });
   },
 );
+
+const attachments = [
+  { slot: 'image1', path: '/tmp/a.jpg', name: 'a.jpg' },
+  { slot: 'file1', path: '/tmp/b.pdf', name: 'b.pdf' },
+];
+
+it('persists attachment identity, uploaded ids and the final append request', async () => {
+  const created = await getOperationKey('A', request, undefined, undefined, attachments);
+  if (!created.ok) throw new Error('operation key was not created');
+  const key = created.value;
+  expect(await getOperationKey('A', request, key, undefined, attachments)).toStrictEqual(created);
+  expect(
+    await getOperationKey('A', request, key, undefined, attachments.slice(0, 1)),
+  ).toStrictEqual({
+    ok: false,
+    error: 'NO_MATCH',
+  });
+  expect(
+    await getOperationKey('A', request, undefined, undefined, attachments.slice(0, 1)),
+  ).toStrictEqual({ ok: false, error: { candidate: key } });
+  expect(await getOperationState('A', key)).toMatchObject({
+    ok: true,
+    value: {
+      key,
+      attachments,
+      uploadAttempt: 0,
+      mediaIds: [],
+      stage: 'uploading',
+      appendRequest: null,
+    },
+  });
+  expect(await getOperationState('A', 'op_missing')).toStrictEqual({ ok: true, value: null });
+  expect(await recordUploadedMedia('A', key, 0, 0, 'm1')).toStrictEqual({
+    ok: true,
+    value: undefined,
+  });
+  expect(await recordUploadedMedia('A', key, 0, 0, 'm1')).toStrictEqual({
+    ok: true,
+    value: undefined,
+  });
+  expect(await recordUploadedMedia('A', key, 0, 0, 'other')).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  expect(await recordUploadedMedia('A', key, 0, 2, 'm2')).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  expect(await recordUploadedMedia('A', key, 1, 0, 'm1')).toStrictEqual({
+    ok: false,
+    error: 'STALE',
+  });
+  const wrong = { ...request, mediaIds: ['m2'] };
+  expect(await markAppendRequested('A', key, 0, wrong)).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  expect(await recordUploadedMedia('A', key, 0, 1, 'm2')).toStrictEqual({
+    ok: true,
+    value: undefined,
+  });
+  const finalRequest = { ...request, mediaIds: ['m1', 'm2'] };
+  expect(await markAppendRequested('A', key, 0, finalRequest)).toStrictEqual({
+    ok: true,
+    value: undefined,
+  });
+  expect(await markAppendRequested('A', key, 0, finalRequest)).toStrictEqual({
+    ok: true,
+    value: undefined,
+  });
+  expect(
+    await markAppendRequested('A', key, 0, { ...finalRequest, text: 'changed' }),
+  ).toStrictEqual({ ok: false, error: 'UNAVAILABLE' });
+  expect(await recordUploadedMedia('A', key, 0, 2, 'm3')).toStrictEqual({
+    ok: false,
+    error: 'STALE',
+  });
+  expect(await getOperationState('A', key)).toMatchObject({
+    ok: true,
+    value: {
+      stage: 'appending',
+      mediaIds: ['m1', 'm2'],
+      appendRequest: finalRequest,
+    },
+  });
+  expect(await advanceUploadAttempt('A', key, 1)).toStrictEqual({
+    ok: false,
+    error: 'STALE',
+  });
+  expect(await advanceUploadAttempt('A', key, 0)).toStrictEqual({ ok: true, value: 1 });
+  expect(await getOperationState('A', key)).toMatchObject({
+    ok: true,
+    value: {
+      uploadAttempt: 1,
+      mediaIds: [],
+      stage: 'uploading',
+      appendRequest: null,
+    },
+  });
+  expect(await getOperationState('A', key)).toMatchObject({
+    ok: true,
+    value: { attachments },
+  });
+});
+
+it('keeps legacy pending entries readable and reports missing operations', async () => {
+  stored = [{ fingerprint: '0123456789abcdef', key: 'op_legacy' }];
+  expect(await getOperationState('A', 'op_legacy')).toStrictEqual({
+    ok: true,
+    value: {
+      fingerprint: '0123456789abcdef',
+      baseFingerprint: '0123456789abcdef',
+      key: 'op_legacy',
+      attachments: [],
+      uploadAttempt: 0,
+      mediaIds: [],
+      stage: 'uploading',
+      appendRequest: null,
+    },
+  });
+  expect(await recordUploadedMedia('A', 'op_missing', 0, 0, 'm')).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  expect(await markAppendRequested('A', 'op_missing', 0, request)).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  expect(await recordUploadedMedia('A', 'op_legacy', 0, 0, 'm')).toStrictEqual({
+    ok: true,
+    value: undefined,
+  });
+  expect(await advanceUploadAttempt('A', 'op_legacy', 0)).toStrictEqual({ ok: true, value: 1 });
+  expect(await getUploadAttempt('A', 'op_legacy')).toStrictEqual({ ok: true, value: 1 });
+});
+
+it('reports stale or failed state writes and selects a single exact candidate', async () => {
+  const first = await getOperationKey('A', request, 'new', undefined, attachments.slice(0, 1));
+  const second = await getOperationKey('A', request, 'new', undefined, attachments.slice(1));
+  if (!first.ok || !second.ok) throw new Error('operation keys were not created');
+  expect(
+    await getOperationKey('A', request, undefined, undefined, attachments.slice(0, 1)),
+  ).toStrictEqual({ ok: false, error: { candidate: first.value } });
+  const key = first.value;
+  storageReadFails = true;
+  expect(await recordUploadedMedia('A', key, 0, 0, 'm1')).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  expect(await markAppendRequested('A', key, 0, { ...request, mediaIds: [] })).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  storageReadFails = false;
+  storageWriteFails = true;
+  expect(await recordUploadedMedia('A', key, 0, 0, 'm1')).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  storageWriteFails = false;
+  expect(await markAppendRequested('A', key, 1, { ...request, mediaIds: [] })).toStrictEqual({
+    ok: false,
+    error: 'STALE',
+  });
+  expect(await markAppendRequested('A', key, 0, { ...request, mediaIds: [] })).toStrictEqual({
+    ok: true,
+    value: undefined,
+  });
+  expect(await markAppendRequested('A', key, 0, { ...request, mediaIds: ['m1'] })).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+  const storedOperations = recordsOf(stored);
+  const item = storedOperations.find((entry) => entry['key'] === key);
+  if (item === undefined) throw new Error('operation state missing');
+  stored = storedOperations.map((entry) => {
+    if (entry !== item) return entry;
+    const copy: Record<string, unknown> = { ...item, stage: 'appending' };
+    delete copy.appendRequest;
+    return copy;
+  });
+  expect(await markAppendRequested('A', key, 0, { ...request, mediaIds: [] })).toStrictEqual({
+    ok: false,
+    error: 'UNAVAILABLE',
+  });
+
+  const third = await getOperationKey(
+    'A',
+    { ...request, text: '写入失败。' },
+    'new',
+    undefined,
+    attachments.slice(0, 1),
+  );
+  if (!third.ok) throw new Error('third key was not created');
+  storageWriteFails = true;
+  expect(
+    await markAppendRequested('A', third.value, 0, {
+      ...request,
+      text: '写入失败。',
+      mediaIds: [],
+    }),
+  ).toStrictEqual({ ok: false, error: 'UNAVAILABLE' });
+  storageWriteFails = false;
+});

@@ -8,7 +8,7 @@ interface RequestOptions {
   method: string;
   header: Record<string, string>;
   data?: unknown;
-  success(result: { statusCode: number; data: unknown }): void;
+  success(result: { statusCode: number; data: unknown; header?: Record<string, string> }): void;
   fail(result: { errMsg: string }): void;
 }
 
@@ -159,5 +159,30 @@ it('sends only auth and content type', async () => {
   expect(lastRequest?.header).toStrictEqual({
     'content-type': 'application/json',
     Authorization: 'Bearer reader-token',
+  });
+});
+
+it('propagates the request id only when the response header is present', async () => {
+  const client = createApiClient({ baseUrl: 'https://example.test' });
+  respond = (options) =>
+    options.success({
+      statusCode: 200,
+      data: fixtures.accountResponse,
+      header: { 'X-Request-Id': 'req_2' },
+    });
+  expect(await client.readAccount()).toStrictEqual({
+    ok: true,
+    value: fixtures.accountResponse,
+    requestId: 'req_2',
+  });
+  respond = (options) =>
+    options.success({
+      statusCode: 200,
+      data: fixtures.accountResponse,
+      header: { 'X-Other': 'req_3' },
+    });
+  expect(await client.readAccount()).toStrictEqual({
+    ok: true,
+    value: fixtures.accountResponse,
   });
 });

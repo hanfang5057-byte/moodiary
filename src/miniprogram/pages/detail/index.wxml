@@ -6,7 +6,7 @@
 <view class="page-top">
 <template is="header" data="{{label,today:false,hideRings:true}}"/></view>
 <view wx:if="{{view.before}}" class="link" bindtap="older">加载更早记录</view>
-<view wx:for="{{view.entries}}" wx:key="entryId" id="entry-{{item.entryId}}" class="entry {{anchor===item.entryId?'target':''}}"><template is="entry" data="{{item,textStyle}}"/></view>
+<view wx:for="{{entryViews}}" wx:key="entryId" id="entry-{{item.entryId}}" class="entry {{anchor===item.entryId?'target':''}}"><template is="entry" data="{{item,textStyle}}"/></view>
 <view wx:if="{{busy&&!view.entries.length}}" class="placeholder"><template is="loading"/></view>
 <template wx:elif="{{error&&day}}" is="error" data="{{title:'日记加载失败',message:error}}"/>
 <view wx:elif="{{!view.entries.length}}" class="state"><view class="heading">这篇日记已不可用</view><navigator class="action" open-type="switchTab" url="/pages/memories/index">返回日历</navigator></view>
