@@ -5,7 +5,7 @@ import { openSession } from '../../auth.js';
 import { createApiClient } from '../../api-client.js';
 import type { SessionResponse } from '../../../shared/contracts/identity.js';
 import { readPageShellLayout } from '../../layout.js';
-import { measureReader, scrollTopForTarget } from '../../reader/measure.js';
+import { measureReader, scrollTopForTarget, type ReaderMeasurement } from '../../reader/measure.js';
 import {
   blockedState,
   failureMessage,
@@ -248,7 +248,18 @@ async function correctScroll(owner: PageOwner): Promise<void> {
   correctingScroll = true;
   try {
     while (target !== null) {
-      const measurement = await measureReader();
+      let measurement: ReaderMeasurement;
+      try {
+        measurement = await measureReader();
+      } catch {
+        if (!isCurrentOwner(owner)) return;
+        if (pendingTarget !== target) {
+          target = pendingTarget;
+          continue;
+        }
+        pendingTarget = null;
+        return;
+      }
       if (!isCurrentOwner(owner)) return;
       if (pendingTarget !== target) {
         target = pendingTarget;
@@ -261,8 +272,6 @@ async function correctScroll(owner: PageOwner): Promise<void> {
       owner.page.setData({ scrollTop: nextScrollTop });
       target = pendingTarget;
     }
-  } catch {
-    if (isCurrentOwner(owner)) pendingTarget = null;
   } finally {
     if (isCurrentOwner(owner)) correctingScroll = false;
   }
@@ -394,6 +403,8 @@ async function syncReaderSession(
   if (!opened.ok) {
     const failed = source.failSession(failureMessage(opened.error));
     renderView(owner, failed);
+    prepareReadingWindow();
+    preferenceEpoch += 1;
     readerAccountKey = '';
     return false;
   }
@@ -539,6 +550,7 @@ Page({
     await bootstrap(this);
   },
   async onShow() {
+    if (activePage !== this) return;
     visible = true;
     if (generation !== readerGeneration()) {
       controller?.forgetSession();
@@ -559,6 +571,7 @@ Page({
     startPolling(request.owner);
   },
   async onHide() {
+    if (activePage !== this) return;
     visible = false;
     stopPolling();
     mediaController.suspendAudio();
@@ -659,6 +672,7 @@ Page({
       readonly dataset: { readonly entryId?: string; readonly mediaId?: string };
     };
   }) {
+    if (activePage !== this) return;
     const entryId = event.currentTarget.dataset.entryId ?? '';
     const mediaId = event.currentTarget.dataset.mediaId ?? '';
     if (entryId === '' || mediaId === '') return;
@@ -673,6 +687,7 @@ Page({
   async onAudioToggle(event: {
     readonly currentTarget: { readonly dataset: { readonly mediaId?: string } };
   }) {
+    if (activePage !== this) return;
     const mediaId = event.currentTarget.dataset.mediaId ?? '';
     if (mediaId === '') return;
     const location = locateMediaView(this.data.entryViews, mediaId);
@@ -683,6 +698,7 @@ Page({
     readonly currentTarget: { readonly dataset: { readonly mediaId?: string } };
     readonly detail: { readonly value: number };
   }) {
+    if (activePage !== this) return;
     const mediaId = event.currentTarget.dataset.mediaId ?? '';
     if (mediaId === '') return;
     mediaController.seekAudio(mediaId, event.detail.value);
@@ -690,6 +706,7 @@ Page({
   onAudioSpeed(event: {
     readonly currentTarget: { readonly dataset: { readonly mediaId?: string } };
   }) {
+    if (activePage !== this) return;
     const mediaId = event.currentTarget.dataset.mediaId ?? '';
     if (mediaId === '') return;
     mediaController.cycleSpeed(mediaId);

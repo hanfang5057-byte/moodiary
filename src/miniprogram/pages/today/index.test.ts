@@ -2713,8 +2713,100 @@ it('ignores retry invoked on a page that no longer owns the reader', async () =>
   const secondLoad = page.onLoad.call(second);
   await page.onShow.call(second);
   await secondLoad;
+  const poll = intervalCallback;
+  if (poll === null) throw new Error('polling was not scheduled');
+  const cleared = intervalCleared;
+  await page.onShow.call(first);
+  await page.onHide.call(first);
+  await page.onMediaOpen.call(first, { currentTarget: { dataset: {} } });
+  await page.onAudioToggle.call(first, { currentTarget: { dataset: {} } });
+  page.onAudioSeek.call(first, {
+    currentTarget: { dataset: {} },
+    detail: { value: 1 },
+  });
+  page.onAudioSpeed.call(first, { currentTarget: { dataset: {} } });
   requests = [];
   await page.onRetry.call(first);
   expect(requests).toHaveLength(0);
+  expect(intervalCallback).toBe(poll);
+  expect(intervalCleared).toBe(cleared);
   expect(second.data.view.phase).toBe('ready');
+});
+
+it('keeps correcting a newer target after an older measurement fails', async () => {
+  if (!page) throw new Error('missing page');
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 120, bottom: 200 }],
+  };
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'large',
+    showLines: false,
+  });
+  deferNextTick = true;
+  const firstShowing = page.onShow.call(c);
+  await flush();
+  const pendingTick = deferredNextTickCallback;
+  if (pendingTick === null) throw new Error('nextTick was not deferred');
+  deferNextQuery = true;
+  pendingTick();
+  await flush();
+  const staleMeasurement = deferredQueryCallback;
+  if (staleMeasurement === null) throw new Error('scroll measurement was not deferred');
+
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 100 },
+    entries: [{ id: 'e3', top: 300, bottom: 380 }],
+  };
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'small',
+    showLines: false,
+  });
+  await page.onShow.call(c);
+  staleMeasurement(null);
+  await firstShowing;
+  await flush();
+  expect(c.data.textStyle).toBe(readerTextStyle({ font: 'small', showLines: false }));
+  expect(c.data.scrollIntoView).toBe('entry-e3');
+  expect(c.data.scrollTop).toBe(100);
+});
+
+it('cancels a pending preference measurement when session renewal fails', async () => {
+  if (!page) throw new Error('missing page');
+  measurement = {
+    view: { top: 0, bottom: 800, scrollTop: 0 },
+    entries: [{ id: 'e2', top: 120, bottom: 200 }],
+  };
+  const c = makeContext();
+  activeContext = c;
+  const loading = page.onLoad.call(c);
+  await page.onShow.call(c);
+  await loading;
+  storage.set(`little-days.reader-preferences.${accountKey}`, {
+    font: 'large',
+    showLines: false,
+  });
+  deferNextQuery = true;
+  const updating = page.onShow.call(c);
+  await flush();
+  const pendingMeasurement = deferredQueryCallback;
+  if (pendingMeasurement === null) throw new Error('preference measurement was not deferred');
+
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2031-01-01T00:00:00Z'));
+  sessionReply = (options) => options.fail({ errMsg: 'offline' });
+  await page.onShow.call(c);
+  expect(c.data.view).toMatchObject({ phase: 'blocked', authExpired: true });
+  const blockedStyle = c.data.textStyle;
+  const setData = vi.spyOn(c, 'setData');
+  pendingMeasurement([measurement.view, measurement.entries]);
+  await updating;
+  await flush();
+  expect(c.data.textStyle).toBe(blockedStyle);
+  expect(c.data.scrollIntoView).not.toBe('entry-e2');
+  expect(setData).not.toHaveBeenCalled();
 });
